@@ -1,0 +1,8 @@
+{
+	"version": 1,
+	"registrations": [
+		{ "component": { "type": "other", "other": { "name": "Inter", "version": "4.1", "downloadUrl": "https://github.com/rsms/inter/tree/v4.1" } }, "license": "OFL-1.1", "isOnlyProductionDependency": true },
+		{ "component": { "type": "other", "other": { "name": "Vazirmatn", "version": "33.003", "downloadUrl": "https://github.com/rastikerdar/vazirmatn/tree/v33.003" } }, "license": "OFL-1.1", "isOnlyProductionDependency": true },
+		{ "component": { "type": "other", "other": { "name": "JetBrains Mono", "version": "2.304", "downloadUrl": "https://github.com/JetBrains/JetBrainsMono/tree/v2.304" } }, "license": "OFL-1.1", "isOnlyProductionDependency": true }
+	]
+}

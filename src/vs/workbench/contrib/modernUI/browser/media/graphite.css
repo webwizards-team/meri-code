@@ -1,0 +1,87 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+@font-face {
+	font-family: 'Graphite Inter';
+	src: url('./fonts/InterVariable.woff2') format('woff2');
+	font-weight: 100 900;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: 'Graphite Vazirmatn';
+	src: url('./fonts/Vazirmatn.woff2') format('woff2');
+	font-weight: 100 900;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: 'Graphite Mono';
+	src: url('./fonts/JetBrainsMono.woff2') format('woff2');
+	font-weight: 400;
+	font-display: swap;
+}
+
+/* The editor stays the leading surface; secondary chrome uses the theme's quiet tiers. */
+.monaco-workbench.graphite-ui {
+	font-family: 'Graphite Inter', 'Graphite Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+.monaco-workbench.graphite-ui .part > .title > .title-label h2 {
+	font-weight: var(--vscode-fontWeight-semiBold);
+	letter-spacing: normal;
+	text-transform: none;
+}
+
+.monaco-workbench.graphite-ui .part.editor > .content .editor-group-container > .title .tabs-container > .tab {
+	transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.monaco-workbench.graphite-ui .part.activitybar .action-label,
+.monaco-workbench.graphite-ui .monaco-action-bar .action-label,
+.monaco-workbench.graphite-ui .monaco-list-row {
+	transition: background-color 100ms ease-out, color 100ms ease-out;
+}
+
+.monaco-workbench.graphite-ui .part.statusbar {
+	font-size: var(--vscode-fontSize-label2);
+}
+
+.monaco-workbench.graphite-ui .context-view .monaco-menu-container {
+	animation: graphite-menu-enter 140ms ease-out;
+}
+
+.monaco-workbench.graphite-ui.graphite-translucent-menus:not(.hc-black):not(.hc-light) .context-view .monaco-menu .monaco-action-bar {
+	background-color: color-mix(in srgb, var(--vscode-menu-background) 96%, transparent);
+	backdrop-filter: blur(12px);
+}
+
+@keyframes graphite-menu-enter {
+	from { opacity: 0; transform: translateY(-2px); }
+	to { opacity: 1; transform: translateY(0); }
+}
+
+/* Monaco dimensions and sash dragging intentionally have no transition. */
+@media (prefers-reduced-motion: reduce) {
+	.monaco-workbench.graphite-ui .context-view .monaco-menu-container {
+		animation: none;
+	}
+	.monaco-workbench.graphite-ui .part.editor > .content .editor-group-container > .title .tabs-container > .tab,
+	.monaco-workbench.graphite-ui .part.activitybar .action-label,
+	.monaco-workbench.graphite-ui .monaco-action-bar .action-label,
+	.monaco-workbench.graphite-ui .monaco-list-row {
+		transition: none;
+	}
+}
+
+.monaco-workbench.graphite-ui.monaco-reduce-motion .context-view .monaco-menu-container {
+	animation: none;
+}
+
+.monaco-workbench.graphite-ui.monaco-reduce-motion .monaco-list-row,
+.monaco-workbench.graphite-ui.monaco-reduce-motion .monaco-action-bar .action-label,
+.monaco-workbench.graphite-ui.monaco-reduce-motion .part.editor > .content .editor-group-container > .title .tabs-container > .tab {
+	transition: none;
+}

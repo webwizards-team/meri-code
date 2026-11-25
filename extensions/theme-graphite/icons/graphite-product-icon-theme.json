@@ -1,0 +1,213 @@
+{
+	"fonts": [
+		{
+			"id": "lucide",
+			"src": [
+				{
+					"path": "./lucide.woff2",
+					"format": "woff2"
+				}
+			],
+			"weight": "normal",
+			"style": "normal"
+		}
+	],
+	"iconDefinitions": {
+		"files": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"search": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"source-control": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"debug-alt": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"extensions": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"settings-gear": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"settings": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"account": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"accounts-view-bar-icon": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"chat-sparkle": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"chat-view-icon": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"ai-chat-view-icon": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"comment-discussion": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"add": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"remove": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"close": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"check": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"copy": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"attach": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"history": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"arrow-up": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"arrow-down": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"chevron-down": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"chevron-right": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"chevron-left": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"chevron-up": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"more": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"ellipsis": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"refresh": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"trash": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"edit": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"book": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"bug": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"beaker": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"diff": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"go-to-file": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"terminal": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"error": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"warning": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"info": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"folder": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"folder-opened": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"new-file": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"new-folder": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"split-horizontal": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"split-vertical": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"layout": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"filter": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		},
+		"save": {
+			"fontCharacter": "",
+			"fontId": "lucide"
+		}
+	}
+}

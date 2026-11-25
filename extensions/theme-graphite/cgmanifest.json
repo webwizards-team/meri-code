@@ -1,0 +1,8 @@
+{
+	"version": 1,
+	"registrations": [{
+		"component": { "type": "npm", "npm": { "name": "lucide-static", "version": "0.468.0" } },
+		"license": "ISC",
+		"isOnlyProductionDependency": true
+	}]
+}

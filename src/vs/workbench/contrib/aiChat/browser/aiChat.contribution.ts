@@ -1,0 +1,129 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { Codicon } from '../../../../base/common/codicons.js';
+import { onUnexpectedError } from '../../../../base/common/errors.js';
+import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
+import { Disposable } from '../../../../base/common/lifecycle.js';
+import { localize, localize2 } from '../../../../nls.js';
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { ConfigurationScope, Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../platform/configuration/common/configurationRegistry.js';
+import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
+import { SyncDescriptor } from '../../../../platform/instantiation/common/descriptors.js';
+import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
+import { Registry } from '../../../../platform/registry/common/platform.js';
+import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
+import { registerIcon } from '../../../../platform/theme/common/iconRegistry.js';
+import { ViewPaneContainer } from '../../../browser/parts/views/viewPaneContainer.js';
+import { registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
+import { Extensions as ViewExtensions, IViewContainersRegistry, IViewDescriptorService, IViewsRegistry, ViewContainerLocation } from '../../../common/views.js';
+import { IViewsService } from '../../../services/views/common/viewsService.js';
+import { IWorkbenchLayoutService, Parts } from '../../../services/layout/browser/layoutService.js';
+import { AIChatService, IAIChatService } from './aiChatService.js';
+import { AIChatView } from './aiChatView.js';
+
+registerSingleton(IAIChatService, AIChatService, InstantiationType.Delayed);
+
+const icon = registerIcon('ai-chat-view-icon', Codicon.chatSparkle, localize('aiChat.icon', "View icon of the AI Chat view."));
+const container = Registry.as<IViewContainersRegistry>(ViewExtensions.ViewContainersRegistry).registerViewContainer({
+	id: 'workbench.view.aiChat',
+	title: localize2('aiChat.title', "AI Chat"),
+	icon,
+	ctorDescriptor: new SyncDescriptor(ViewPaneContainer, ['workbench.view.aiChat', { mergeViewWithContainerWhenSingleView: true }]),
+	storageId: 'workbench.view.aiChat',
+	hideIfEmpty: true,
+	order: 0,
+}, ViewContainerLocation.AuxiliaryBar);
+
+Registry.as<IViewsRegistry>(ViewExtensions.ViewsRegistry).registerViews([{
+	id: AIChatView.ID,
+	name: localize2('aiChat.title', "AI Chat"),
+	containerIcon: icon,
+	singleViewPaneContainerTitle: localize('aiChat.title', "AI Chat"),
+	ctorDescriptor: new SyncDescriptor(AIChatView),
+	canToggleVisibility: true,
+	canMoveView: true,
+	when: ContextKeyExpr.equals('config.aiChat.enabled', true),
+	openCommandActionDescriptor: {
+		id: 'workbench.action.aiChat.open', title: localize2('aiChat.open', "Open AI Chat"),
+		keybindings: { primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyI, when: ContextKeyExpr.and(ContextKeyExpr.equals('config.aiChat.enabled', true), ContextKeyExpr.equals('config.aiChat.primaryAssistant', true)) },
+	},
+}], container);
+
+Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).registerConfiguration({
+	id: 'aiChat',
+	title: localize('aiChat.title', "AI Chat"),
+	type: 'object',
+	properties: {
+		'aiChat.enabled': {
+			type: 'boolean', default: true,
+			description: localize('aiChat.enabled', "Show the AI Chat view."),
+		},
+		'aiChat.openOnStartup': {
+			type: 'boolean', default: true,
+			description: localize('aiChat.openOnStartup', "Open AI Chat on first use. After that, remember the side bar layout."),
+		},
+		'aiChat.endpoint': {
+			type: 'string', default: 'https://api.openai.com/v1', scope: ConfigurationScope.APPLICATION,
+			description: localize('aiChat.endpoint', "Base URL of an OpenAI-compatible API. Local models can use an HTTP localhost URL."),
+		},
+		'aiChat.model': {
+			type: 'string', default: '', scope: ConfigurationScope.APPLICATION,
+			description: localize('aiChat.model', "Model name supplied by your AI provider or local model server."),
+		},
+		'aiChat.connections': {
+			type: 'array', default: [], scope: ConfigurationScope.APPLICATION,
+			description: localize('aiChat.connections', "Saved model connections. API keys are stored separately in secret storage."),
+			items: { type: 'object', required: ['endpoint', 'model'], additionalProperties: false, properties: {
+				endpoint: { type: 'string' }, model: { type: 'string' }, label: { type: 'string' },
+			} },
+		},
+		'aiChat.primaryAssistant': {
+			type: 'boolean', default: true,
+			description: localize('aiChat.primaryAssistant', "Use AI Chat as the primary assistant. The built-in Chat view remains available when this is disabled."),
+		},
+	},
+});
+
+/** Shows the assistant once, then lets the workbench restore the user's chosen layout. */
+class AIChatStartup extends Disposable {
+	constructor(
+		@IConfigurationService configurationService: IConfigurationService,
+		@IStorageService storageService: IStorageService,
+		@IViewsService viewsService: IViewsService,
+		@IWorkbenchLayoutService layoutService: IWorkbenchLayoutService,
+		@IViewDescriptorService viewDescriptorService: IViewDescriptorService,
+	) {
+		super();
+		const firstUse = !storageService.getBoolean('aiChat.initialViewShown', StorageScope.PROFILE, false);
+		const wasVisible = storageService.getBoolean('aiChat.viewVisible', StorageScope.WORKSPACE, false);
+		const savedWidth = storageService.getNumber('aiChat.viewWidth', StorageScope.WORKSPACE);
+		this._register(viewsService.onDidChangeViewVisibility(event => {
+			if (event.id === AIChatView.ID) { storageService.store('aiChat.viewVisible', event.visible, StorageScope.WORKSPACE, StorageTarget.MACHINE); }
+		}));
+		this._register(storageService.onWillSaveState(() => {
+			storageService.store('aiChat.viewVisible', viewsService.isViewVisible(AIChatView.ID), StorageScope.WORKSPACE, StorageTarget.MACHINE);
+			if (viewsService.isViewVisible(AIChatView.ID) && viewDescriptorService.getViewLocationById(AIChatView.ID) === ViewContainerLocation.AuxiliaryBar) {
+				storageService.store('aiChat.viewWidth', layoutService.getSize(Parts.AUXILIARYBAR_PART).width, StorageScope.WORKSPACE, StorageTarget.MACHINE);
+			}
+		}));
+		if (configurationService.getValue<boolean>('aiChat.enabled') && ((configurationService.getValue<boolean>('aiChat.openOnStartup') && firstUse) || wasVisible)) {
+			viewsService.openView(AIChatView.ID, false).then(view => {
+				if (view) {
+					if (firstUse && storageService.isNew(StorageScope.WORKSPACE)) {
+						layoutService.setSize(Parts.SIDEBAR_PART, { ...layoutService.getSize(Parts.SIDEBAR_PART), width: 240 });
+					}
+					if (viewDescriptorService.getViewLocationById(AIChatView.ID) === ViewContainerLocation.AuxiliaryBar) {
+						const size = layoutService.getSize(Parts.AUXILIARYBAR_PART);
+						layoutService.setSize(Parts.AUXILIARYBAR_PART, { ...size, width: savedWidth || Math.min(390, Math.max(280, layoutService.mainContainer.clientWidth * 0.28)) });
+					}
+					storageService.store('aiChat.initialViewShown', true, StorageScope.PROFILE, StorageTarget.MACHINE);
+				}
+			}, onUnexpectedError);
+		}
+	}
+}
+
+registerWorkbenchContribution2('workbench.contrib.aiChatStartup', AIChatStartup, WorkbenchPhase.AfterRestored);

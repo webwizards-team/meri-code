@@ -1,0 +1,139 @@
+{
+	"iconDefinitions": {
+		"file": {
+			"iconPath": "./file.svg"
+		},
+		"file-light": {
+			"iconPath": "./file-light.svg"
+		},
+		"folder": {
+			"iconPath": "./folder.svg"
+		},
+		"folder-light": {
+			"iconPath": "./folder-light.svg"
+		},
+		"folderOpen": {
+			"iconPath": "./folderOpen.svg"
+		},
+		"folderOpen-light": {
+			"iconPath": "./folderOpen-light.svg"
+		},
+		"code": {
+			"iconPath": "./code.svg"
+		},
+		"code-light": {
+			"iconPath": "./code-light.svg"
+		},
+		"script": {
+			"iconPath": "./script.svg"
+		},
+		"script-light": {
+			"iconPath": "./script-light.svg"
+		},
+		"data": {
+			"iconPath": "./data.svg"
+		},
+		"data-light": {
+			"iconPath": "./data-light.svg"
+		},
+		"text": {
+			"iconPath": "./text.svg"
+		},
+		"text-light": {
+			"iconPath": "./text-light.svg"
+		},
+		"style": {
+			"iconPath": "./style.svg"
+		},
+		"style-light": {
+			"iconPath": "./style-light.svg"
+		},
+		"image": {
+			"iconPath": "./image.svg"
+		},
+		"image-light": {
+			"iconPath": "./image-light.svg"
+		},
+		"config": {
+			"iconPath": "./config.svg"
+		},
+		"config-light": {
+			"iconPath": "./config-light.svg"
+		}
+	},
+	"file": "file",
+	"folder": "folder",
+	"folderExpanded": "folderOpen",
+	"rootFolder": "folder",
+	"rootFolderExpanded": "folderOpen",
+	"fileExtensions": {
+		"ts": "code",
+		"tsx": "code",
+		"js": "script",
+		"jsx": "script",
+		"mjs": "script",
+		"json": "data",
+		"yaml": "data",
+		"yml": "data",
+		"md": "text",
+		"txt": "text",
+		"css": "style",
+		"scss": "style",
+		"html": "code",
+		"py": "code",
+		"rs": "code",
+		"go": "code",
+		"svg": "image",
+		"png": "image",
+		"jpg": "image",
+		"toml": "config",
+		"ini": "config",
+		"bat": "config",
+		"sh": "config"
+	},
+	"fileNames": {
+		"package.json": "data",
+		"tsconfig.json": "config",
+		".gitignore": "config",
+		"Dockerfile": "config"
+	},
+	"light": {
+		"file": "file-light",
+		"folder": "folder-light",
+		"folderExpanded": "folderOpen-light",
+		"rootFolder": "folder-light",
+		"rootFolderExpanded": "folderOpen-light",
+		"fileExtensions": {
+			"ts": "code-light",
+			"tsx": "code-light",
+			"js": "script-light",
+			"jsx": "script-light",
+			"mjs": "script-light",
+			"json": "data-light",
+			"yaml": "data-light",
+			"yml": "data-light",
+			"md": "text-light",
+			"txt": "text-light",
+			"css": "style-light",
+			"scss": "style-light",
+			"html": "code-light",
+			"py": "code-light",
+			"rs": "code-light",
+			"go": "code-light",
+			"svg": "image-light",
+			"png": "image-light",
+			"jpg": "image-light",
+			"toml": "config-light",
+			"ini": "config-light",
+			"bat": "config-light",
+			"sh": "config-light"
+		},
+		"fileNames": {
+			"package.json": "data-light",
+			"tsconfig.json": "config-light",
+			".gitignore": "config-light",
+			"Dockerfile": "config-light"
+		}
+	},
+	"hidesExplorerArrows": false
+}
