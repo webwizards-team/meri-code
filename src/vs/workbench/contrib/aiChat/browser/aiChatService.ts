@@ -13,13 +13,14 @@ import { ConfigurationTarget, IConfigurationService } from '../../../../platform
 import { createDecorator, IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { ISecretStorageService } from '../../../../platform/secrets/common/secrets.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
-import { getChatCompletionsUrl, IAIChatMessage, requestAIChat } from '../common/aiChatProtocol.js';
+import { getAIChatUrl, IAIChatMessage, IAIChatProviderOptions, requestAIChat } from '../common/aiChatProtocol.js';
+import { IAIChatTransportOptions, IAIChatTransportService } from '../common/aiChatTransport.js';
 import { AIChatMode, IAIChatSession, restoreAIChatSessions } from '../common/aiChatSession.js';
 import { AIChatTools, IAIChatProposal } from './aiChatTools.js';
 
 export const IAIChatService = createDecorator<IAIChatService>('aiChatService');
 
-export interface IAIChatConnection {
+export interface IAIChatConnection extends IAIChatProviderOptions, IAIChatTransportOptions {
 	readonly endpoint: string;
 	readonly model: string;
 	readonly label?: string;
@@ -61,6 +62,7 @@ export class AIChatService extends Disposable implements IAIChatService {
 		@ISecretStorageService private readonly secretStorageService: ISecretStorageService,
 		@IStorageService private readonly storageService: IStorageService,
 		@IInstantiationService instantiationService: IInstantiationService,
+		@IAIChatTransportService private readonly transportService: IAIChatTransportService,
 	) {
 		super();
 		this.tools = instantiationService.createInstance(AIChatTools);
@@ -138,22 +140,34 @@ export class AIChatService extends Disposable implements IAIChatService {
 		return {
 			endpoint: this.configurationService.getValue<string>('aiChat.endpoint'),
 			model: this.configurationService.getValue<string>('aiChat.model').trim(),
+			apiFormat: this.configurationService.getValue('aiChat.apiFormat') || 'auto',
+			authentication: this.configurationService.getValue('aiChat.authentication') || 'auto',
+			stream: this.configurationService.getValue('aiChat.stream') !== false,
+			apiVersion: this.configurationService.getValue('aiChat.apiVersion') || '',
+			maxTokens: this.configurationService.getValue<number | undefined>('aiChat.maxTokens'),
+			transport: this.configurationService.getValue('aiChat.transport') || 'auto',
+			proxyUrl: this.configurationService.getValue('aiChat.proxyUrl') || '',
 		};
 	}
 
 	async configure(connection: IAIChatConnection, apiKey: string): Promise<void> {
-		const endpoint = getChatCompletionsUrl(connection.endpoint);
+		const keyId = this.keyForConnection(connection);
 		const model = connection.model.trim();
 		if (!model) {
 			throw new Error(localize('aiChat.modelRequired', "Enter the model name supplied by your provider."));
 		}
 		if (apiKey.trim()) {
-			await this.secretStorageService.set(this.keyForEndpoint(endpoint), apiKey.trim());
+			await this.secretStorageService.set(keyId, apiKey.trim());
 		}
 		await this.configurationService.updateValue('aiChat.endpoint', connection.endpoint.trim(), ConfigurationTarget.USER);
 		await this.configurationService.updateValue('aiChat.model', model, ConfigurationTarget.USER);
-		const connections = this.connections.filter(item => getChatCompletionsUrl(item.endpoint) !== endpoint || item.model !== model);
-		await this.configurationService.updateValue('aiChat.connections', [{ endpoint: connection.endpoint.trim(), model, ...(connection.label ? { label: connection.label } : {}) }, ...connections].slice(0, 20), ConfigurationTarget.USER);
+		for (const key of ['apiFormat', 'authentication', 'stream', 'apiVersion', 'transport', 'proxyUrl', 'maxTokens'] as const) {
+			await this.configurationService.updateValue(`aiChat.${key}`, connection[key], ConfigurationTarget.USER);
+		}
+		const connections = this.connections.filter(item => {
+			try { return this.keyForConnection(item) !== keyId || item.model !== model; } catch { return true; }
+		});
+		await this.configurationService.updateValue('aiChat.connections', [{ ...connection, endpoint: connection.endpoint.trim(), model }, ...connections].slice(0, 20), ConfigurationTarget.USER);
 	}
 
 	async selectConnection(connection: IAIChatConnection): Promise<void> {
@@ -162,25 +176,29 @@ export class AIChatService extends Disposable implements IAIChatService {
 
 	async testConnection(connection: IAIChatConnection, apiKey: string, token: CancellationToken): Promise<void> {
 		if (!connection.model.trim()) { throw new Error(localize('aiChat.modelRequired', "Enter the model name supplied by your provider.")); }
-		const key = apiKey.trim() || await this.secretStorageService.get(this.keyForEndpoint(connection.endpoint));
-		await requestAIChat(connection.endpoint, connection.model.trim(), key, [{ role: 'user', content: 'Reply with OK.' }], () => { }, token);
+		const key = apiKey.trim() || await this.secretStorageService.get(this.keyForConnection(connection));
+		await requestAIChat(connection.endpoint, connection.model.trim(), key, [{ role: 'user', content: 'Reply with OK.' }], () => { }, token, (url, init) => this.transportService.request(String(url), init || {}, connection), 'chat', connection);
 	}
 
 	async forgetApiKey(): Promise<void> {
-		await this.secretStorageService.delete(this.keyForEndpoint(this.connection.endpoint));
+		await this.secretStorageService.delete(this.keyForConnection(this.connection));
 	}
 
 	async disconnect(): Promise<void> {
 		await this.configurationService.updateValue('aiChat.model', undefined, ConfigurationTarget.USER);
 		await this.configurationService.updateValue('aiChat.endpoint', undefined, ConfigurationTarget.USER);
+		for (const key of ['apiFormat', 'authentication', 'stream', 'apiVersion', 'transport', 'proxyUrl', 'maxTokens']) {
+			await this.configurationService.updateValue(`aiChat.${key}`, undefined, ConfigurationTarget.USER);
+		}
 	}
 
 	async send(messages: readonly IAIChatMessage[], onText: (text: string) => void, token: CancellationToken, mode: AIChatMode = 'chat', onTool?: (text: string, proposal?: IAIChatProposal) => void): Promise<void> {
-		const { endpoint, model } = this.connection;
+		const connection = this.connection;
+		const { endpoint, model } = connection;
 		if (!model) {
 			throw new Error(localize('aiChat.connectFirst', "Connect a model to start chatting."));
 		}
-		const apiKey = await this.secretStorageService.get(this.keyForEndpoint(endpoint));
+		const apiKey = await this.secretStorageService.get(this.keyForConnection(connection));
 		const conversation: IAIChatMessage[] = [...messages];
 		if (mode === 'agent') {
 			conversation.unshift({ role: 'user', content: `Workspace folders: ${this.tools.workspaceDescription}. Paths are relative to the first folder, or prefixed with another folder's name.` });
@@ -189,7 +207,7 @@ export class AIChatService extends Disposable implements IAIChatService {
 		for (let step = 0; step < (mode === 'agent' ? 8 : 1); step++) {
 			if (token.isCancellationRequested) { throw new CancellationError(); }
 			let response = '';
-			await requestAIChat(endpoint, model, apiKey, conversation, text => { response += text; onText(text); }, token, fetch, mode);
+			await requestAIChat(endpoint, model, apiKey, conversation, text => { response += text; onText(text); }, token, (url, init) => this.transportService.request(String(url), init || {}, connection), mode, connection);
 			if (mode !== 'agent') { return; }
 			let result;
 			try {
@@ -207,7 +225,7 @@ export class AIChatService extends Disposable implements IAIChatService {
 		onText('\n\n' + localize('aiChat.stepLimit', "Reached the eight-step limit. Review the results and send another message to continue."));
 	}
 
-	private keyForEndpoint(endpoint: string): string {
-		return `aiChat.apiKey:${getChatCompletionsUrl(endpoint)}`;
+	private keyForConnection(connection: IAIChatConnection): string {
+		return `aiChat.apiKey:${getAIChatUrl(connection.endpoint, { ...connection, stream: false }, connection.model.trim())}`;
 	}
 }

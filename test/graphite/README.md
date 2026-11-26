@@ -1,12 +1,14 @@
 # Graphite workbench
 
-Graphite is a product skin on the existing Code OSS workbench. Native Grid, SplitView, Monaco, terminal, welcome page, command palette, extension compatibility, and user settings remain the infrastructure. The implementation uses the existing TypeScript/DOM workbench components; it does not add a second frontend build, a global CSS reset, React, Radix, or Motion. Those libraries remain an option for a future component that benefits from them, rather than a requirement to render the current assistant.
+Graphite is a project-focused interface on the Code OSS workbench. A horizontal project bar and a dedicated Home editor provide its own entry points; native Grid, SplitView, Monaco, terminal, command palette, extension compatibility, and user settings remain the infrastructure. The implementation uses the existing TypeScript/DOM workbench components without a second frontend build or a global CSS reset.
 
 ## What is implemented
 
-- Graphite Dark and Graphite Light, matching syntax colors, a Lucide product-icon theme, and a separate file-icon theme.
+- Graphite Light by default and an optional Graphite Dark, with neutral surfaces, restrained borders, monochrome primary actions, matching syntax colors, a Lucide product-icon theme, and a separate file-icon theme. Explicit theme preferences take precedence over the default.
 - Scoped shell styling on Modern UI, connected editor tabs, existing native density controls, short interruptible state transitions, optional translucent menus, high-contrast theme compatibility, and reduced-motion handling.
-- Bundled Inter, Vazirmatn, and JetBrains Mono with their licenses. Explicit editor font settings continue to take precedence over the new default.
+- A horizontal Graphite project bar with Home, Files, Search, Changes, and a searchable Tools menu. Native view switching moves to the top of the sidebar by default, retaining access to extension-contributed views. Explicit layout preferences take precedence.
+- A native Home editor with the current project, actual recently opened workspace files, recent projects, file creation, command search, and assistant entry points. It restores and splits like other editor tabs, adapts to narrow editor groups, and opens on startup only when no editor is restored and no explicit startup preference is set.
+- Bundled Inter, Vazirmatn, and JetBrains Mono with their licenses. The interface font takes precedence over platform defaults; explicit editor font settings continue to take precedence over the default.
 - One primary AI Chat surface. Set `aiChat.primaryAssistant` to `false` to also expose the original Chat view. `Ctrl+Alt+I` opens the primary assistant on Windows/Linux.
 - Saved model connections, native searchable model selection, a cancellable connection test, and endpoint-scoped secret storage for API keys.
 - Workspace-local conversations, search, rename, delete, drafts, attached context, response model labels, and restoration of assistant visibility and width.
@@ -26,6 +28,8 @@ node test/graphite/preview.mjs
 
 Open `http://127.0.0.1:9847/`. This is the real web workbench, with a temporary in-memory example workspace and the built-in Graphite extension. It is not an exported mockup and does not edit the local project. The port can be set with `GRAPHITE_PREVIEW_PORT`.
 
+Append `?home` to start with Home instead of the sample file. `GRAPHITE_PREVIEW_URL` points the smoke test at a different preview address.
+
 ## Validate
 
 With the preview server running:
@@ -34,7 +38,7 @@ With the preview server running:
 node test/graphite/smoke.mjs
 ```
 
-The smoke test launches the installed Chrome, starts an isolated local fake model provider, and exercises connection setup, attachments, Persian responses, code actions, persistence, errors/retry, streaming cancellation, Agent tools, diff review, apply/undo, light theme, and a narrow reduced-motion viewport. It does not call a paid model. Set `GRAPHITE_BROWSER=msedge` to use Edge instead. Screenshots and a compact result record are saved under `test/graphite/screenshots/`.
+The smoke test launches the installed Chrome, starts an isolated local fake model provider, and exercises project navigation, Home and its recent files, native tools, startup/restoration/splitting, connection setup, attachments, Persian responses, code actions, persistence, errors/retry, streaming cancellation, Agent tools, diff review, apply/undo, light/dark/high-contrast themes, keyboard navigation, compact density, reduced motion, and both initial and resized narrow windows. It does not call a paid model. Set `GRAPHITE_BROWSER=msedge` to use Edge instead. Screenshots and a compact result record are saved under `test/graphite/screenshots/`; set `GRAPHITE_ARTIFACTS_DIR` to save a separate run without overwriting those artifacts.
 
 ```powershell
 corepack pnpm run typecheck-client
@@ -49,6 +53,8 @@ corepack pnpm run test-node --run src/vs/workbench/contrib/aiChat/test/common/ai
 | --- | --- |
 | Shell classes, product defaults, density command | `src/vs/workbench/contrib/modernUI/browser/graphiteUI.contribution.ts` |
 | Scoped shell styles and local fonts | `src/vs/workbench/contrib/modernUI/browser/media/graphite.css` |
+| Project navigation and native tool entry points | `src/vs/workbench/contrib/modernUI/browser/graphiteNavigation.ts` |
+| Home editor, serialization, and empty startup | `src/vs/workbench/contrib/modernUI/browser/graphiteHome.ts` |
 | Theme colors and icon mappings | `extensions/theme-graphite/` |
 | Session state, saved connections, model/Agent loop | `src/vs/workbench/contrib/aiChat/browser/aiChatService.ts` |
 | Workspace tools and native edit review | `src/vs/workbench/contrib/aiChat/browser/aiChatTools.ts` |
@@ -57,10 +63,12 @@ corepack pnpm run test-node --run src/vs/workbench/contrib/aiChat/test/common/ai
 
 `graphite.enabled` controls the additional shell typography and styling. `graphite.translucentMenus` enables the optional menu treatment. `graphite.adaptiveLayout` temporarily collapses the file sidebar below a 1100-wide window when the assistant is visible and restores it at 1180; manual visibility changes take precedence. New workspaces start with a 240-wide file sidebar. Layout density continues to use `window.density.layout` (`default` or `compact`); the command **Graphite: Toggle Compact Layout** changes it. All color/icon/font defaults use the configuration system, so explicit profile/user/workspace preferences retain priority.
 
+`graphite.workspaceNavigation` controls the project bar in the main custom title bar. Native title bars retain their native controls. `graphite.homeOnStartup` controls empty startup; **Graphite: Open Home** remains available in the command palette. Home never replaces a restored file or an explicit `workbench.startupEditor` choice.
+
 Normal builds use checked-in assets and need no asset downloads. Maintainers can regenerate the pinned Lucide/font assets with `node build/graphite/sync-assets.mjs`. Versions and upstream locations are pinned in that script; license files sit beside the assets.
 
 ## Boundaries of this version
 
 Agent does not run terminal commands, install dependencies, delete files, or silently apply changes. It uses the OpenAI-compatible text protocol described in its system instruction, so provider compliance must also be checked against the intended real models. Plan produces a planning response and does not run tools. The web fixture validates the actual workbench UI and services with a deterministic provider; it does not prove native Electron packaging, GPU performance, native glass effects, or compatibility with every model provider. Native desktop validation requires the repository's Electron and built-in-extension prerequisites; packaging on Windows also requires the Windows SDK.
 
-The native welcome page supplies recent projects and project creation, and the assistant restores the last workspace conversation. A bespoke branded start editor, a visual task board, React component islands, terminal-capable autonomous agents, and a release installer are not part of this implementation. No performance-regression claim is made without an unmodified baseline.
+Home supplies project entry points through native commands, and the assistant restores the last workspace conversation. A visual task board, React component islands, terminal-capable autonomous agents, and a release installer are not part of this implementation. No performance-regression claim is made without an unmodified baseline.

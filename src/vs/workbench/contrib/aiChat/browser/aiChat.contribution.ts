@@ -23,8 +23,11 @@ import { IViewsService } from '../../../services/views/common/viewsService.js';
 import { IWorkbenchLayoutService, Parts } from '../../../services/layout/browser/layoutService.js';
 import { AIChatService, IAIChatService } from './aiChatService.js';
 import { AIChatView } from './aiChatView.js';
+import { IAIChatTransportService } from '../common/aiChatTransport.js';
+import { BrowserAIChatTransportService } from './aiChatTransportService.js';
 
 registerSingleton(IAIChatService, AIChatService, InstantiationType.Delayed);
+registerSingleton(IAIChatTransportService, BrowserAIChatTransportService, InstantiationType.Delayed);
 
 const icon = registerIcon('ai-chat-view-icon', Codicon.chatSparkle, localize('aiChat.icon', "View icon of the AI Chat view."));
 const container = Registry.as<IViewContainersRegistry>(ViewExtensions.ViewContainersRegistry).registerViewContainer({
@@ -67,17 +70,49 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 		},
 		'aiChat.endpoint': {
 			type: 'string', default: 'https://api.openai.com/v1', scope: ConfigurationScope.APPLICATION,
-			description: localize('aiChat.endpoint', "Base URL of an OpenAI-compatible API. Local models can use an HTTP localhost URL."),
+			description: localize('aiChat.endpoint', "Provider base URL or complete API endpoint. Local models can use HTTP localhost."),
 		},
 		'aiChat.model': {
 			type: 'string', default: '', scope: ConfigurationScope.APPLICATION,
 			description: localize('aiChat.model', "Model name supplied by your AI provider or local model server."),
+		},
+		'aiChat.apiFormat': {
+			type: 'string', default: 'auto', enum: ['auto', 'openai', 'responses', 'anthropic', 'gemini', 'ollama', 'azure'], scope: ConfigurationScope.APPLICATION,
+			description: localize('aiChat.apiFormatSetting', "Provider API format. Automatic detects known URLs and uses OpenAI Chat Completions for custom gateways."),
+		},
+		'aiChat.authentication': {
+			type: 'string', default: 'auto', enum: ['auto', 'bearer', 'api-key', 'x-api-key', 'x-goog-api-key', 'none'], scope: ConfigurationScope.APPLICATION,
+			description: localize('aiChat.authenticationSetting', "Authentication header. Automatic uses the selected provider's default. Keys are stored separately."),
+		},
+		'aiChat.stream': {
+			type: 'boolean', default: true, scope: ConfigurationScope.APPLICATION,
+			description: localize('aiChat.streamSetting', "Stream model responses. Disable for providers that only support regular JSON responses."),
+		},
+		'aiChat.apiVersion': {
+			type: 'string', default: '', scope: ConfigurationScope.APPLICATION,
+			description: localize('aiChat.apiVersionSetting', "API version for Azure OpenAI or Anthropic. Azure requires an explicit version; Anthropic defaults to 2023-06-01."),
+		},
+		'aiChat.maxTokens': {
+			type: 'integer', minimum: 1, scope: ConfigurationScope.APPLICATION,
+			description: localize('aiChat.maxTokensSetting', "Maximum generated tokens. Omit to use the provider default, or 4096 for Anthropic."),
+		},
+		'aiChat.transport': {
+			type: 'string', default: 'auto', enum: ['auto', 'direct', 'proxy'], scope: ConfigurationScope.APPLICATION,
+			description: localize('aiChat.transportSetting', "Connection method. Automatic uses a configured trusted proxy, otherwise native desktop networking or direct browser requests."),
+		},
+		'aiChat.proxyUrl': {
+			type: 'string', default: '', scope: ConfigurationScope.APPLICATION,
+			description: localize('aiChat.proxyUrlSetting', "Trusted model proxy endpoint. It receives POST JSON {url, headers, body} and returns the provider's response and content type, preserving streaming and HTTP status. The proxy receives your API key and messages."),
 		},
 		'aiChat.connections': {
 			type: 'array', default: [], scope: ConfigurationScope.APPLICATION,
 			description: localize('aiChat.connections', "Saved model connections. API keys are stored separately in secret storage."),
 			items: { type: 'object', required: ['endpoint', 'model'], additionalProperties: false, properties: {
 				endpoint: { type: 'string' }, model: { type: 'string' }, label: { type: 'string' },
+				apiFormat: { type: 'string', enum: ['auto', 'openai', 'responses', 'anthropic', 'gemini', 'ollama', 'azure'] },
+				authentication: { type: 'string', enum: ['auto', 'bearer', 'api-key', 'x-api-key', 'x-goog-api-key', 'none'] },
+				stream: { type: 'boolean' }, apiVersion: { type: 'string' }, maxTokens: { type: 'integer', minimum: 1 },
+				transport: { type: 'string', enum: ['auto', 'direct', 'proxy'] }, proxyUrl: { type: 'string' },
 			} },
 		},
 		'aiChat.primaryAssistant': {

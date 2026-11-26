@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { CancellationToken } from '../../../../../base/common/cancellation.js';
 import { TestInstantiationService } from '../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
@@ -13,6 +14,7 @@ import { TestSecretStorageService } from '../../../../../platform/secrets/test/c
 import { InMemoryStorageService, IStorageService, StorageScope } from '../../../../../platform/storage/common/storage.js';
 import { AIChatService } from '../../browser/aiChatService.js';
 import { AIChatTools } from '../../browser/aiChatTools.js';
+import { IAIChatTransportService } from '../../common/aiChatTransport.js';
 
 suite('AI Chat service', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -32,6 +34,7 @@ suite('AI Chat service', () => {
 		instantiation.stub(IStorageService, storage);
 		instantiation.stub(ISecretStorageService, secrets);
 		instantiation.stubInstance(AIChatTools, {});
+		instantiation.stub(IAIChatTransportService, { request: async () => new Response('{"choices":[{"message":{"content":"OK"}}]}', { headers: { 'Content-Type': 'application/json' } }) });
 	});
 
 	test('restores the selected session, Persian draft, and attachment after recreating the service', () => {
@@ -67,5 +70,28 @@ suite('AI Chat service', () => {
 		await service.configure({ endpoint: 'https://example.com/v1/', model: 'chosen-model' }, 'private-key');
 		service.saveSession();
 		assert.deepStrictEqual({ key: await secrets.get('aiChat.apiKey:https://example.com/v1/chat/completions'), model: service.connection.model, savedKey: storage.get('aiChat.sessions', StorageScope.WORKSPACE)?.includes('private-key') }, { key: 'private-key', model: 'chosen-model', savedKey: false });
+	});
+
+	test('uses the saved protocol, authentication, and transport when testing and sending', async () => {
+		const calls: { url: string; authorization: string | null; proxy?: string }[] = [];
+		instantiation.stub(IAIChatTransportService, { request: async (url, init, options) => {
+			calls.push({ url, authorization: new Headers(init.headers).get('x-api-key'), proxy: options.proxyUrl });
+			return new Response('{"content":[{"type":"text","text":"OK"}]}', { headers: { 'Content-Type': 'application/json' } });
+		} });
+		const service = store.add(instantiation.createInstance(AIChatService));
+		const connection = { endpoint: 'https://example.com/v1', model: 'claude-model', apiFormat: 'anthropic', transport: 'proxy', proxyUrl: 'http://localhost:9847/ai-chat/proxy', stream: false } as const;
+		await service.configure(connection, 'test-provider-key');
+		await service.testConnection(connection, '', CancellationToken.None);
+		await service.send([{ role: 'user', content: 'Hello' }], () => { }, CancellationToken.None);
+		assert.deepStrictEqual(calls, Array.from({ length: 2 }, () => ({ url: 'https://example.com/v1/messages', authorization: 'test-provider-key', proxy: connection.proxyUrl })));
+	});
+
+	test('keeps Gemini credentials when changing streaming mode and can forget the key', async () => {
+		const service = store.add(instantiation.createInstance(AIChatService));
+		await service.configure({ endpoint: 'https://example.com/v1beta', model: 'gemini-model', apiFormat: 'gemini', stream: true }, 'gemini-key');
+		await service.configure({ endpoint: 'https://example.com/v1beta', model: 'gemini-model', apiFormat: 'gemini', stream: false }, '');
+		const savedKey = await secrets.get('aiChat.apiKey:https://example.com/v1beta/models/gemini-model:generateContent');
+		await service.forgetApiKey();
+		assert.deepStrictEqual({ saved: service.connections.length, savedKey, key: await secrets.get('aiChat.apiKey:https://example.com/v1beta/models/gemini-model:generateContent') }, { saved: 1, savedKey: 'gemini-key', key: undefined });
 	});
 });

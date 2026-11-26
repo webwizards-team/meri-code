@@ -10,7 +10,8 @@ import { once } from 'node:events';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const artifacts = path.join(import.meta.dirname, 'screenshots');
+const artifacts = process.env.GRAPHITE_ARTIFACTS_DIR || path.join(import.meta.dirname, 'screenshots');
+const previewURL = process.env.GRAPHITE_PREVIEW_URL || 'http://127.0.0.1:9847/';
 await mkdir(artifacts, { recursive: true });
 let behavior = 'normal';
 let requests = 0;
@@ -53,10 +54,34 @@ page.on('pageerror', error => errors.push(error.message));
 const checks = [];
 const check = name => { checks.push(name); console.log('PASS ' + name); };
 try {
-	await page.goto('http://127.0.0.1:9847/', { waitUntil: 'domcontentloaded' });
+	await page.goto(previewURL, { waitUntil: 'domcontentloaded' });
 	await expect(page.locator('.ai-chat-input')).toBeVisible({ timeout: 60_000 });
 	await page.evaluate(() => document.fonts.ready);
-	await page.screenshot({ path: path.join(artifacts, 'graphite-dark.png') });
+	await expect(page.locator('.monaco-workbench')).toHaveClass(/\bvs\b/);
+	await expect(page.locator('.ai-chat')).toHaveCSS('font-family', /Graphite Inter/);
+	await expect(page.locator('.ai-chat-suggestion-arrow')).toHaveCount(3);
+	const navigation = page.getByRole('navigation', { name: 'Project Navigation' });
+	await expect(navigation).toBeVisible();
+	await expect.poll(() => navigation.evaluate(element => element.getBoundingClientRect().right <= document.querySelector('.titlebar-center').getBoundingClientRect().left)).toBe(true);
+	await navigation.getByRole('button', { name: 'Graphite Home', exact: true }).click();
+	const home = page.getByRole('region', { name: 'Graphite Home', exact: true });
+	await expect(home.getByRole('heading', { level: 1 })).toHaveText('workspace');
+	await expect(home.getByRole('button', { name: /workspace.ts/ })).toBeVisible();
+	await page.keyboard.press('Tab');
+	await expect(home.getByRole('button', { name: /Open Project/ })).toBeFocused();
+	await page.screenshot({ path: path.join(artifacts, 'graphite-project-home.png') });
+	await navigation.getByRole('button', { name: 'Search', exact: true }).click();
+	await expect(navigation.getByRole('button', { name: 'Search', exact: true })).toHaveAttribute('aria-pressed', 'true');
+	await navigation.getByRole('button', { name: 'Tools', exact: true }).click();
+	await expect(page.getByRole('option', { name: /All Views/ })).toBeVisible();
+	await expect(page.getByRole('option', { name: /Run and Debug/ })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await navigation.getByRole('button', { name: 'Files', exact: true }).click();
+	await home.getByRole('button', { name: /workspace.ts/ }).click();
+	await expect(page.locator('.part.editor .monaco-editor .view-lines:visible')).toContainText('createWorkspace');
+	check('project navigation, real Home editor, recent file, keyboard focus, and native tools');
+	await page.screenshot({ path: path.join(artifacts, 'graphite-light-welcome.png') });
+	check('light default, bundled interface font, and quiet suggestion rows');
 	if (process.argv.includes('--capture-only')) {
 		console.log('Captured the initial workbench.');
 	} else {
@@ -80,6 +105,7 @@ try {
 		await expect(chat.getByRole('button', { name: 'Copy Code', exact: true })).toBeVisible();
 		await expect(chat.getByRole('button', { name: 'Open in Editor', exact: true })).toBeVisible();
 		await expect(chat.getByRole('button', { name: 'Compare with Active File or Selection', exact: true })).toBeVisible();
+		await expect(chat.locator('.ai-chat-message-assistant')).toHaveCSS('opacity', '1');
 		await page.screenshot({ path: path.join(artifacts, 'graphite-conversation.png') });
 		check('attach, send, Persian text, and code actions');
 		await chat.locator('.ai-chat-session-title').click();
@@ -126,6 +152,14 @@ try {
 		await expect(page.locator('.part.editor .monaco-editor .view-lines:visible')).not.toContainText('README.md');
 		check('Agent reads a file, proposes an edit, opens diff, applies, and undoes');
 		await page.evaluate(() => { void globalThis.graphiteCommands.executeCommand('workbench.action.selectTheme'); });
+		await page.locator('.quick-input-box input').fill('Graphite Dark');
+		await expect(page.getByRole('option', { name: /Graphite Dark/ })).toBeVisible();
+		await page.screenshot({ path: path.join(artifacts, 'graphite-picker.png') });
+		await page.getByRole('option', { name: /Graphite Dark/ }).click();
+		await expect(page.locator('.monaco-workbench')).toHaveClass(/vs-dark/);
+		await page.screenshot({ path: path.join(artifacts, 'graphite-dark.png') });
+		check('neutral dark theme');
+		await page.evaluate(() => { void globalThis.graphiteCommands.executeCommand('workbench.action.selectTheme'); });
 		await page.locator('.quick-input-box input').fill('Graphite Light');
 		await page.getByRole('option', { name: /Graphite Light/ }).click();
 		await expect(page.locator('.monaco-workbench')).toHaveClass(/\bvs\b/);
@@ -140,15 +174,67 @@ try {
 		await page.keyboard.press('Tab');
 		await expect(chat.getByRole('button', { name: 'Attach File or Selection', exact: true })).toBeFocused();
 		check('high contrast and keyboard navigation');
+		await page.evaluate(() => { void globalThis.graphiteCommands.executeCommand('workbench.action.selectTheme'); });
+		await page.locator('.quick-input-box input').fill('Graphite Light');
+		await page.getByRole('option', { name: /Graphite Light/ }).click();
+		await chat.getByRole('button', { name: 'New Chat', exact: true }).click();
 		await page.emulateMedia({ reducedMotion: 'reduce' });
 		await page.setViewportSize({ width: 1024, height: 768 });
 		await expect(input).toBeVisible();
 		await expect(page.locator('.part.sidebar')).toBeHidden();
-		await expect(chat.locator('.ai-chat-message').first()).toHaveCSS('animation-name', 'none');
-		await page.screenshot({ path: path.join(artifacts, 'graphite-compact.png') });
+		await expect(chat.getByRole('button', { name: 'Help me write tests', exact: true })).toBeInViewport();
+		await expect(chat.locator('.ai-chat-composer')).toHaveCSS('transition-duration', '0s');
+		await page.screenshot({ path: path.join(artifacts, 'graphite-narrow.png') });
 		await page.setViewportSize({ width: 1440, height: 960 });
 		await expect(page.locator('.part.sidebar')).toBeVisible();
 		check('narrow viewport and reduced motion');
+		await page.evaluate(() => globalThis.graphiteCommands.executeCommand('workbench.action.graphite.toggleDensity'));
+		await expect(page.locator('.monaco-workbench')).toHaveClass(/modern-ui-compact/);
+		await expect(input).toBeInViewport();
+		await page.screenshot({ path: path.join(artifacts, 'graphite-compact.png') });
+		await page.evaluate(() => globalThis.graphiteCommands.executeCommand('workbench.action.graphite.toggleDensity'));
+		check('compact density retains the composer and native layout');
+		const narrowContext = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+		try {
+			const narrowPage = await narrowContext.newPage();
+			narrowPage.on('pageerror', error => errors.push(error.message));
+			await narrowPage.goto(previewURL, { waitUntil: 'domcontentloaded' });
+			await expect(narrowPage.locator('.ai-chat-input')).toBeVisible({ timeout: 60_000 });
+			await narrowPage.evaluate(() => document.fonts.ready);
+			await expect(narrowPage.locator('.part.sidebar')).toBeHidden();
+			await expect(narrowPage.getByRole('button', { name: 'Help me write tests', exact: true })).toBeInViewport({ ratio: 1 });
+			await expect.poll(() => narrowPage.locator('.ai-chat-transcript').evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
+			await narrowPage.screenshot({ path: path.join(artifacts, 'graphite-narrow-start.png') });
+			check('first launch in a narrow window keeps all welcome actions visible');
+			await narrowPage.getByRole('button', { name: 'Graphite Home', exact: true }).click();
+			const narrowHome = narrowPage.locator('.graphite-home');
+			await expect(narrowHome).toBeVisible();
+			await expect.poll(() => narrowHome.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+			await narrowPage.setViewportSize({ width: 720, height: 700 });
+			await expect.poll(() => narrowHome.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+			await expect.poll(() => narrowPage.locator('.graphite-navigation').evaluate(element => element.getBoundingClientRect().right <= document.querySelector('.titlebar-center').getBoundingClientRect().left)).toBe(true);
+			await narrowPage.screenshot({ path: path.join(artifacts, 'graphite-home-narrow.png') });
+			check('Home reflows at narrow editor widths without horizontal scrolling');
+		} finally {
+			await narrowContext.close();
+		}
+		const homeContext = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+		try {
+			const homePage = await homeContext.newPage();
+			homePage.on('pageerror', error => errors.push(error.message));
+			await homePage.goto(previewURL + '?home', { waitUntil: 'domcontentloaded' });
+			await expect(homePage.locator('.graphite-home')).toBeVisible({ timeout: 60_000 });
+			await expect(homePage.getByText('Files you open in this project will appear here.', { exact: true })).toBeVisible();
+			await homePage.reload({ waitUntil: 'domcontentloaded' });
+			await expect(homePage.locator('.graphite-home')).toBeVisible({ timeout: 60_000 });
+			await expect(homePage.locator('.tabs-container .tab')).toHaveCount(1);
+			await homePage.evaluate(() => globalThis.graphiteCommands.executeCommand('workbench.action.splitEditorRight'));
+			await expect(homePage.locator('.graphite-home:visible')).toHaveCount(2);
+			await homePage.screenshot({ path: path.join(artifacts, 'graphite-home-split.png') });
+			check('empty startup opens Home, reload restores one Home tab, and native editor splitting works');
+		} finally {
+			await homeContext.close();
+		}
 		await writeFile(path.join(artifacts, 'results.json'), JSON.stringify({ checks, requests, toolSteps, errors }, null, 2));
 		if (errors.length) { throw new Error('Uncaught browser errors: ' + errors.join('\n')); }
 	}

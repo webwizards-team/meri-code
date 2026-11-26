@@ -4,6 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import './media/graphite.css';
+import './graphiteHome.js';
+import './graphiteNavigation.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { localize, localize2 } from '../../../../nls.js';
 import { Action2, registerAction2 } from '../../../../platform/actions/common/actions.js';
@@ -22,14 +24,19 @@ registry.registerConfiguration({
 		'graphite.enabled': { type: 'boolean', default: true, description: localize('graphite.enabled', "Use the coordinated Graphite workspace styling and bundled interface fonts.") },
 		'graphite.translucentMenus': { type: 'boolean', default: false, description: localize('graphite.translucentMenus', "Use subtle translucency on floating menus. Opaque menus remain the default and are always used in high contrast.") },
 		'graphite.adaptiveLayout': { type: 'boolean', default: true, description: localize('graphite.adaptiveLayout', "Temporarily collapse the file sidebar in narrow windows when the assistant sidebar is open. Restore it when space is available; manual visibility changes take precedence.") },
+		'graphite.workspaceNavigation': { type: 'boolean', default: true, description: localize('graphite.workspaceNavigation', "Show Graphite project navigation in the custom title bar.") },
+		'graphite.homeOnStartup': { type: 'boolean', default: true, description: localize('graphite.homeOnStartup', "Open Graphite Home when starting with no restored editors. Explicit startup editor preferences take precedence.") },
 	}
 });
 registry.registerDefaultConfigurations([{ overrides: {
-	'workbench.colorTheme': 'Graphite Dark',
+	'workbench.colorTheme': 'Graphite Light',
 	'workbench.preferredDarkColorTheme': 'Graphite Dark',
 	'workbench.preferredLightColorTheme': 'Graphite Light',
 	'workbench.iconTheme': 'graphite',
 	'workbench.productIconTheme': 'graphite',
+	'workbench.activityBar.location': 'top',
+	'workbench.startupEditor': 'none',
+	'window.menuBarVisibility': 'compact',
 	'editor.fontFamily': '\'Graphite Mono\', Consolas, \'Courier New\', monospace',
 	'workbench.experimental.modernUI': true,
 	'workbench.experimental.modernUIEditorTabStyle': 'connected',

@@ -12,7 +12,7 @@ import { MenuBarVisibility, getTitleBarStyle, getMenuBarVisibility, hasCustomTit
 import { IContextMenuService } from '../../../../platform/contextview/browser/contextView.js';
 import { StandardMouseEvent } from '../../../../base/browser/mouseEvent.js';
 import { IConfigurationService, IConfigurationChangeEvent } from '../../../../platform/configuration/common/configuration.js';
-import { DisposableStore, IDisposable, MutableDisposable } from '../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, IDisposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { IBrowserWorkbenchEnvironmentService } from '../../../services/environment/browser/environmentService.js';
 import { IColorTheme, IThemeService } from '../../../../platform/theme/common/themeService.js';
 import { getModernUIShellBackground, TITLE_BAR_ACTIVE_BACKGROUND, TITLE_BAR_ACTIVE_FOREGROUND, TITLE_BAR_INACTIVE_FOREGROUND, TITLE_BAR_INACTIVE_BACKGROUND, TITLE_BAR_BORDER, WORKBENCH_BACKGROUND } from '../../../common/theme.js';
@@ -221,6 +221,10 @@ export class BrowserTitleService extends MultiWindowParts<BrowserTitlebarPart> i
 		return this.mainPart.windowTitle;
 	}
 
+	registerNavigationControl(element: HTMLElement): IDisposable {
+		return this.mainPart.registerNavigationControl(element);
+	}
+
 	//#endregion
 }
 
@@ -262,6 +266,15 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
 	private title!: HTMLElement;
 
 	private leftContent!: HTMLElement;
+
+	/** Keeps title-bar contributions independent of the title bar's DOM structure. */
+	registerNavigationControl(element: HTMLElement): IDisposable {
+		if (!this.leftContent) {
+			return Disposable.None;
+		}
+		append(this.leftContent, element);
+		return toDisposable(() => element.remove());
+	}
 	private centerContent!: HTMLElement;
 	private rightContent!: HTMLElement;
 

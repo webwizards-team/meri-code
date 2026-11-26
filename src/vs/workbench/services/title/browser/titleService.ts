@@ -7,6 +7,7 @@ import { createDecorator, IInstantiationService } from '../../../../platform/ins
 import { IAuxiliaryTitlebarPart, ITitlebarPart } from '../../../browser/parts/titlebar/titlebarPart.js';
 import { WindowTitle } from '../../../browser/parts/titlebar/windowTitle.js';
 import { IEditorGroupsContainer } from '../../editor/common/editorGroupsService.js';
+import { IDisposable } from '../../../../base/common/lifecycle.js';
 
 export const ITitleService = createDecorator<ITitleService>('titleService');
 
@@ -20,6 +21,9 @@ export interface ITitleService extends ITitlebarPart {
 	 * (template variables, decorations, etc.) without instantiating their own.
 	 */
 	readonly windowTitle: WindowTitle;
+
+	/** Mounts navigation in hosts with an extensible main custom title bar. */
+	registerNavigationControl?(element: HTMLElement): IDisposable;
 
 	/**
 	 * Get the status bar part that is rooted in the provided container.

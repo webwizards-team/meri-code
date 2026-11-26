@@ -8,6 +8,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { once } from 'node:events';
+import { createModelProxy } from './modelProxy.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const port = Number(process.env.GRAPHITE_PREVIEW_PORT || 9847);
@@ -29,13 +30,15 @@ create(document.body,{
 	productConfiguration:{nameShort:'Graphite',nameLong:'Graphite Preview',enableTelemetry:false},
 	additionalBuiltinExtensions:${JSON.stringify(extensions)},
 	enableWorkspaceTrust:false,
-	configurationDefaults:{'workbench.startupEditor':'none','workbench.commandCenter':true,'workbench.activityBar.location':'default','window.menuBarVisibility':'compact','telemetry.telemetryLevel':'off','security.workspace.trust.enabled':false,'editor.minimap.enabled':false},
+	configurationDefaults:{'workbench.commandCenter':true,'window.menuBarVisibility':'compact','telemetry.telemetryLevel':'off','security.workspace.trust.enabled':false,'editor.minimap.enabled':false,'aiChat.proxyUrl':${JSON.stringify(origin + '/ai-chat/proxy')}},
 	workspaceProvider:{workspace:{folderUri:URI.parse('graphite-preview:/workspace')},open:async()=>false},
 });</script></body></html>`;
 
 const types = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.html': 'text/html', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.wasm': 'application/wasm' };
+const modelProxy = createModelProxy(origin);
 const server = http.createServer((request, response) => {
 	const url = new URL(request.url, origin);
+	if (url.pathname === '/ai-chat/proxy') { void modelProxy(request, response); return; }
 	if (url.pathname === '/') { response.writeHead(200, { 'Content-Type': 'text/html' }); response.end(html); return; }
 	const file = path.resolve(root, '.' + decodeURIComponent(url.pathname));
 	const relative = path.relative(root, file);

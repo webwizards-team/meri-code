@@ -34,9 +34,9 @@ import { IThemeService } from '../../../../platform/theme/common/themeService.js
 import { IViewPaneOptions, ViewPane } from '../../../browser/parts/views/viewPane.js';
 import { IViewDescriptorService } from '../../../common/views.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
-import { IAIChatMessage } from '../common/aiChatProtocol.js';
+import { AIChatApiFormat, AIChatAuthentication, IAIChatMessage } from '../common/aiChatProtocol.js';
 import { AIChatMode, getAIChatCodeBlocks, IAIChatAttachment, IAIChatTurn } from '../common/aiChatSession.js';
-import { IAIChatService } from './aiChatService.js';
+import { IAIChatConnection, IAIChatService } from './aiChatService.js';
 import { IAIChatProposal } from './aiChatTools.js';
 
 interface IResponseView {
@@ -84,6 +84,13 @@ export class AIChatView extends ViewPane {
 	private endpointInput!: HTMLInputElement;
 	private modelInput!: HTMLInputElement;
 	private keyInput!: HTMLInputElement;
+	private apiFormatInput!: HTMLSelectElement;
+	private authenticationInput!: HTMLSelectElement;
+	private streamInput!: HTMLSelectElement;
+	private transportInput!: HTMLSelectElement;
+	private proxyInput!: HTMLInputElement;
+	private apiVersionInput!: HTMLInputElement;
+	private maxTokensInput!: HTMLInputElement;
 	private input!: HTMLTextAreaElement;
 	private error!: HTMLElement;
 	private status!: HTMLElement;
@@ -148,12 +155,14 @@ export class AIChatView extends ViewPane {
 			{ label: localize('aiChat.review', "Find potential bugs"), icon: Codicon.bug, prompt: localize('aiChat.reviewPrompt', "Review this code for potential bugs. Explain each issue and suggest a fix.") },
 			{ label: localize('aiChat.tests', "Help me write tests"), icon: Codicon.beaker, prompt: localize('aiChat.testsPrompt', "Suggest useful tests for this code, including edge cases, and explain what they verify.") },
 		]) {
-			this.button(suggestions, suggestion.label, suggestion.icon, () => {
+			const button = this.button(suggestions, suggestion.label, suggestion.icon, () => {
 				this.input.value = suggestion.prompt;
 				this.attachCurrentFile();
 				this.updateControls();
 				this.input.focus();
 			});
+			const arrow = dom.append(button, dom.$('span.ai-chat-suggestion-arrow', { 'aria-hidden': 'true' }));
+			arrow.classList.add(...ThemeIcon.asClassNameArray(Codicon.arrowRight));
 		}
 		this.messages = dom.append(this.transcript, dom.$('.ai-chat-messages'));
 		this.jumpButton = this.button(container, localize('aiChat.latest', "Jump to latest"), Codicon.arrowDown, () => {
@@ -220,11 +229,31 @@ export class AIChatView extends ViewPane {
 		this.connectionPanel = dom.append(parent, dom.$('.ai-chat-connection', { 'aria-label': localize('aiChat.connectionSettings', "Model connection settings") }));
 		this.connectionPanel.hidden = true;
 		dom.append(this.connectionPanel, dom.$('h3', undefined, localize('aiChat.chooseProvider', "Bring your own model")));
-		dom.append(this.connectionPanel, dom.$('p', undefined, localize('aiChat.providerHelp', "Connect an OpenAI-compatible provider or a local model server, such as Ollama.")));
+		dom.append(this.connectionPanel, dom.$('p', undefined, localize('aiChat.providerHelp', "Connect a hosted provider, a compatible gateway, or a local model server.")));
+		this.button(this.connectionPanel, localize('aiChat.providerPreset', "Choose Provider…"), Codicon.server, () => { void this.pickProviderPreset(); });
+		this.apiFormatInput = this.selectField(this.connectionPanel, localize('aiChat.apiFormat', "API format"), [
+			['auto', localize('aiChat.automaticFormat', "Automatic (detect from URL)")], ['openai', 'OpenAI Chat Completions'], ['responses', 'OpenAI Responses'],
+			['anthropic', 'Anthropic Messages'], ['gemini', 'Google Gemini'], ['ollama', 'Ollama'], ['azure', 'Azure OpenAI'],
+		]);
 		this.endpointInput = this.field(localize('aiChat.baseUrl', "API base URL"), 'url', 'https://api.openai.com/v1');
 		this.modelInput = this.field(localize('aiChat.modelName', "Model name"), 'text', localize('aiChat.modelExample', "Your provider's model ID"));
 		this.keyInput = this.field(localize('aiChat.apiKey', "API key (optional for local models)"), 'password', localize('aiChat.keyPlaceholder', "Leave blank to keep a saved key"));
 		this.keyInput.autocomplete = 'off';
+		const advanced = dom.append(this.connectionPanel, dom.$('details.ai-chat-connection-advanced'));
+		dom.append(advanced, dom.$('summary', undefined, localize('aiChat.advancedConnection', "Advanced connection settings")));
+		this.authenticationInput = this.selectField(advanced, localize('aiChat.authenticationMethod', "Authentication"), [
+			['auto', localize('aiChat.defaultAuthentication', "Provider default")], ['bearer', 'Bearer token'], ['api-key', 'api-key'], ['x-api-key', 'x-api-key'], ['x-goog-api-key', 'x-goog-api-key'], ['none', localize('aiChat.noAuthentication', "None")],
+		]);
+		this.streamInput = this.selectField(advanced, localize('aiChat.responseMode', "Response mode"), [['true', localize('aiChat.streaming', "Streaming")], ['false', localize('aiChat.nonStreaming', "Non-streaming (JSON)")]]);
+		this.transportInput = this.selectField(advanced, localize('aiChat.transport', "Connection method"), [
+			['auto', localize('aiChat.automaticTransport', "Automatic")], ['direct', localize('aiChat.directTransport', "Direct")], ['proxy', localize('aiChat.proxyTransport', "Trusted proxy")],
+		]);
+		this.proxyInput = this.field(localize('aiChat.proxyUrl', "Trusted proxy URL"), 'url', localize('aiChat.proxyExample', "Your model proxy endpoint"), advanced);
+		dom.append(advanced, dom.$('p.ai-chat-secret-note', undefined, localize('aiChat.proxyTrust', "A proxy receives your messages and API key. Only use a server you trust. Automatic uses the configured proxy, native networking on desktop, or browser requests on the web.")));
+		this.apiVersionInput = this.field(localize('aiChat.apiVersion', "API version (Azure or Anthropic)"), 'text', localize('aiChat.versionExample', "Required for Azure; optional for Anthropic"), advanced);
+		this.maxTokensInput = this.field(localize('aiChat.maxTokens', "Maximum output tokens (optional)"), 'number', localize('aiChat.maxTokensDefault', "Provider default; 4096 for Anthropic"), advanced);
+		this.maxTokensInput.min = '1';
+		this.maxTokensInput.step = '1';
 		const actions = dom.append(this.connectionPanel, dom.$('.ai-chat-connection-actions'));
 		this.saveButton = this.button(actions, localize('aiChat.save', "Save Connection"), undefined, () => { void this.saveConnection(); });
 		this.saveButton.classList.add('ai-chat-primary');
@@ -244,16 +273,62 @@ export class AIChatView extends ViewPane {
 			}, error => this.showError(error));
 		});
 		dom.append(this.connectionPanel, dom.$('p.ai-chat-secret-note', undefined, isWeb
-			? localize('aiChat.webSecrets', "Keys stay in this browser session. The provider must allow browser requests.")
+			? localize('aiChat.webSecrets', "Keys stay in this browser session. Use a trusted proxy if the provider does not allow browser requests.")
 			: localize('aiChat.desktopSecrets', "API keys are kept in secret storage, separate from your settings.")));
 	}
 
-	private field(label: string, type: string, placeholder: string): HTMLInputElement {
-		const wrapper = dom.append(this.connectionPanel, dom.$('label.ai-chat-field'));
+	private field(label: string, type: string, placeholder: string, parent = this.connectionPanel): HTMLInputElement {
+		const wrapper = dom.append(parent, dom.$('label.ai-chat-field'));
 		dom.append(wrapper, dom.$('span', undefined, label));
 		const input = dom.append(wrapper, dom.$('input', { type, placeholder, 'aria-label': label })) as HTMLInputElement;
 		input.spellcheck = false;
 		return input;
+	}
+
+	private selectField(parent: HTMLElement, label: string, options: readonly (readonly [string, string])[]): HTMLSelectElement {
+		const wrapper = dom.append(parent, dom.$('label.ai-chat-field'));
+		dom.append(wrapper, dom.$('span', undefined, label));
+		const select = dom.append(wrapper, dom.$('select', { 'aria-label': label })) as HTMLSelectElement;
+		for (const [value, text] of options) { dom.append(select, dom.$('option', { value }, text)); }
+		return select;
+	}
+
+	private async pickProviderPreset(): Promise<void> {
+		const providers: { label: string; endpoint: string; apiFormat: AIChatApiFormat; model?: string }[] = [
+			{ label: 'HMS', endpoint: 'https://100milionseek.top/v1', apiFormat: 'openai', model: 'deepseek-v4.1-flash-free' },
+			{ label: 'OpenAI (Chat Completions)', endpoint: 'https://api.openai.com/v1', apiFormat: 'openai' },
+			{ label: 'OpenAI (Responses)', endpoint: 'https://api.openai.com/v1', apiFormat: 'responses' },
+			{ label: 'Anthropic', endpoint: 'https://api.anthropic.com/v1', apiFormat: 'anthropic' },
+			{ label: 'Google Gemini', endpoint: 'https://generativelanguage.googleapis.com/v1beta', apiFormat: 'gemini' },
+			{ label: 'Azure OpenAI', endpoint: '', apiFormat: 'azure' },
+			{ label: 'DeepSeek', endpoint: 'https://api.deepseek.com/v1', apiFormat: 'openai' },
+			{ label: 'OpenRouter', endpoint: 'https://openrouter.ai/api/v1', apiFormat: 'openai' },
+			{ label: 'Groq', endpoint: 'https://api.groq.com/openai/v1', apiFormat: 'openai' },
+			{ label: 'Ollama', endpoint: 'http://localhost:11434', apiFormat: 'ollama' },
+			{ label: 'LM Studio', endpoint: 'http://localhost:1234/v1', apiFormat: 'openai' },
+			{ label: localize('aiChat.customProvider', "Custom OpenAI-Compatible Provider"), endpoint: '', apiFormat: 'openai' },
+		];
+		const picked = await this.quickInputService.pick(providers.map(provider => ({ ...provider, description: provider.endpoint })), { placeHolder: localize('aiChat.pickProvider', "Choose a provider, then enter its model ID and API key"), matchOnDescription: true });
+		if (!picked) { return; }
+		this.endpointInput.value = picked.endpoint;
+		this.apiFormatInput.value = picked.apiFormat;
+		this.modelInput.value = picked.model || '';
+		this.authenticationInput.value = 'auto';
+		this.apiVersionInput.value = '';
+		this.keyInput.value = '';
+		this.modelInput.focus();
+	}
+
+	private readConnection(): IAIChatConnection {
+		const maxTokens = this.maxTokensInput.value.trim() ? Number(this.maxTokensInput.value) : undefined;
+		if (maxTokens !== undefined && (!Number.isSafeInteger(maxTokens) || maxTokens < 1)) {
+			throw new Error(localize('aiChat.invalidMaxTokens', "Maximum output tokens must be a positive whole number."));
+		}
+		return {
+			endpoint: this.endpointInput.value, model: this.modelInput.value, apiFormat: this.apiFormatInput.value as AIChatApiFormat,
+			authentication: this.authenticationInput.value as AIChatAuthentication, stream: this.streamInput.value !== 'false',
+			transport: this.transportInput.value as IAIChatConnection['transport'], proxyUrl: this.proxyInput.value.trim(), apiVersion: this.apiVersionInput.value.trim(), maxTokens,
+		};
 	}
 
 	private button(parent: HTMLElement, label: string, icon: ThemeIcon | undefined, action: () => void, iconOnly = false, store: DisposableStore = this._store): HTMLButtonElement {
@@ -284,6 +359,13 @@ export class AIChatView extends ViewPane {
 			this.endpointInput.value = connection.endpoint;
 			this.modelInput.value = connection.model;
 			this.keyInput.value = '';
+			this.apiFormatInput.value = connection.apiFormat || 'auto';
+			this.authenticationInput.value = connection.authentication || 'auto';
+			this.streamInput.value = String(connection.stream !== false);
+			this.transportInput.value = connection.transport || 'auto';
+			this.proxyInput.value = connection.proxyUrl || '';
+			this.apiVersionInput.value = connection.apiVersion || '';
+			this.maxTokensInput.value = connection.maxTokens ? String(connection.maxTokens) : '';
 			this.modelInput.focus();
 		}
 	}
@@ -295,7 +377,7 @@ export class AIChatView extends ViewPane {
 		this.saveButton.disabled = true;
 		this.error.hidden = true;
 		try {
-			await this.chatService.configure({ endpoint: this.endpointInput.value, model: this.modelInput.value }, this.keyInput.value);
+			await this.chatService.configure(this.readConnection(), this.keyInput.value);
 			this.keyInput.value = '';
 			this.toggleConnection(false);
 			this.status.textContent = localize('aiChat.saved', "Connection saved");
@@ -631,7 +713,7 @@ export class AIChatView extends ViewPane {
 		this.status.textContent = localize('aiChat.testingStatus', "Testing model connection…");
 		this.error.hidden = true;
 		try {
-			await this.chatService.testConnection({ endpoint: this.endpointInput.value, model: this.modelInput.value }, this.keyInput.value, source.token);
+			await this.chatService.testConnection(this.readConnection(), this.keyInput.value, source.token);
 			this.status.textContent = localize('aiChat.testSuccess', "Model connection is working");
 		} catch (error) {
 			if (!source.token.isCancellationRequested) { this.showError(error); }
@@ -791,9 +873,7 @@ export class AIChatView extends ViewPane {
 	}
 
 	private showError(error: unknown): void {
-		this.error.textContent = error instanceof TypeError
-			? localize('aiChat.networkError', "Could not reach the model. Check the API URL, your connection, and whether the provider allows requests from this browser.")
-			: error instanceof Error ? error.message : localize('aiChat.unexpectedError', "Something went wrong. Check the model connection and try again.");
+		this.error.textContent = error instanceof Error ? error.message : localize('aiChat.unexpectedError', "Something went wrong. Check the model connection and try again.");
 		this.error.hidden = false;
 	}
 

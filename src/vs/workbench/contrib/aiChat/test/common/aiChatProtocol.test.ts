@@ -7,7 +7,7 @@ import * as assert from 'assert';
 import { CancellationToken, CancellationTokenSource } from '../../../../../base/common/cancellation.js';
 import { isCancellationError } from '../../../../../base/common/errors.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { getChatCompletionsUrl, requestAIChat } from '../../common/aiChatProtocol.js';
+import { getAIChatApiFormat, getAIChatUrl, getChatCompletionsUrl, requestAIChat } from '../../common/aiChatProtocol.js';
 
 suite('AI Chat protocol', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -118,5 +118,110 @@ suite('AI Chat protocol', () => {
 		await requestAIChat('https://example.com/v1', 'model', undefined, [], () => { }, CancellationToken.None, fetcher, 'plan');
 		await requestAIChat('https://example.com/v1', 'model', undefined, [], () => { }, CancellationToken.None, fetcher, 'agent');
 		assert.deepStrictEqual([prompts[0].includes('Plan mode'), prompts[0].includes('ide-tool'), prompts[1].includes('propose_edit'), prompts[1].includes('NOT an applied change')], [true, false, true, true]);
+	});
+
+	test('resolves native and gateway endpoints without appending the chat path twice', () => {
+		assert.deepStrictEqual([
+			getAIChatUrl('https://100milionseek.top/v1/'),
+			getAIChatUrl('https://example.com'),
+			getAIChatUrl('https://example.com/v1/responses'),
+			getAIChatUrl('https://api.anthropic.com'),
+			getAIChatUrl('http://localhost:11434'),
+			getAIChatUrl('http://localhost:11434/api', { apiFormat: 'ollama' }),
+			getAIChatUrl('https://example.com/v1beta', { apiFormat: 'gemini' }, 'models/gemini-model'),
+			getAIChatUrl('https://example.com/v1beta/models/test:streamGenerateContent?alt=sse', { stream: false }),
+			getAIChatUrl('https://resource.openai.azure.com', { apiVersion: '2024-10-21' }, 'deployment'),
+			getAIChatUrl('https://resource.openai.azure.com/openai/deployments/deployment/chat/completions?api-version=2024-10-21'),
+			getAIChatApiFormat('https://resource.openai.azure.com/openai/v1'),
+		], [
+			'https://100milionseek.top/v1/chat/completions', 'https://example.com/v1/chat/completions', 'https://example.com/v1/responses', 'https://api.anthropic.com/v1/messages',
+			'http://localhost:11434/api/chat', 'http://localhost:11434/api/chat', 'https://example.com/v1beta/models/gemini-model:streamGenerateContent?alt=sse',
+			'https://example.com/v1beta/models/test:generateContent', 'https://resource.openai.azure.com/openai/deployments/deployment/chat/completions?api-version=2024-10-21',
+			'https://resource.openai.azure.com/openai/deployments/deployment/chat/completions?api-version=2024-10-21', 'openai',
+		]);
+		assert.throws(() => getAIChatUrl('https://resource.openai.azure.com', {}, 'deployment'), /API version/);
+		assert.throws(() => getAIChatUrl('https://example.com/v1?api_key=secret'));
+	});
+
+	for (const [apiFormat, payload] of [
+		['openai', { choices: [{ message: { content: [{ type: 'text', text: 'سلام' }] } }] }],
+		['responses', { output: [{ type: 'reasoning', content: [] }, { type: 'message', content: [{ type: 'output_text', text: 'سلام' }] }] }],
+		['anthropic', { content: [{ type: 'thinking', text: 'private' }, { type: 'text', text: 'سلام' }] }],
+		['gemini', { candidates: [{ content: { parts: [{ thought: true, text: 'private' }, { text: 'سلام' }] } }] }],
+		['ollama', { message: { content: 'سلام', thinking: 'private' }, done: true }],
+	] as const) {
+		test(`reads ${apiFormat} JSON responses and sends the matching request shape`, async () => {
+			let requestBody: Record<string, object | string | number | boolean> = {};
+			let headers = new Headers();
+			const fetcher: typeof fetch = async (_url, init) => {
+				requestBody = JSON.parse(String(init?.body));
+				headers = new Headers(init?.headers);
+				return new Response(JSON.stringify(payload), { headers: { 'Content-Type': 'application/json' } });
+			};
+			let text = '';
+			await requestAIChat('https://example.com/v1', 'test-model', 'test-key', [{ role: 'assistant', content: 'Earlier answer' }, { role: 'user', content: 'Hello' }], chunk => text += chunk, CancellationToken.None, fetcher, 'chat', { apiFormat, stream: false });
+			const header = apiFormat === 'anthropic' ? 'x-api-key' : apiFormat === 'gemini' ? 'x-goog-api-key' : 'Authorization';
+			assert.deepStrictEqual({ text, auth: headers.get(header), stream: requestBody.stream, model: requestBody.model, shape: apiFormat === 'gemini' ? requestBody.contents !== undefined && requestBody.systemInstruction !== undefined : apiFormat === 'responses' ? requestBody.input !== undefined && requestBody.store === false : requestBody.messages !== undefined, maxTokens: requestBody.max_tokens }, {
+				text: 'سلام', auth: header === 'Authorization' ? 'Bearer test-key' : 'test-key', stream: apiFormat === 'gemini' ? undefined : false, model: apiFormat === 'gemini' ? undefined : 'test-model', shape: true, maxTokens: apiFormat === 'anthropic' ? 4096 : undefined,
+			});
+		});
+	}
+
+	for (const [apiFormat, events] of [
+		['responses', [{ type: 'response.output_text.delta', delta: 'سلام' }, { type: 'response.completed', response: { output_text: 'سلام' } }]],
+		['anthropic', [{ type: 'content_block_start', content_block: { type: 'text', text: '' } }, { type: 'content_block_delta', delta: { type: 'text_delta', text: 'سلام' } }, { type: 'message_stop' }]],
+		['gemini', [{ candidates: [{ content: { parts: [{ text: 'سلام' }] } }] }]],
+	] as const) {
+		test(`reads ${apiFormat} SSE without duplicating completed text`, async () => {
+			const fetcher: typeof fetch = async () => new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'Content-Type': 'text/event-stream' } });
+			let content = '';
+			await requestAIChat('https://example.com/v1', 'model', undefined, [], text => content += text, CancellationToken.None, fetcher, 'chat', { apiFormat });
+			assert.strictEqual(content, 'سلام');
+		});
+	}
+
+	test('reads Ollama NDJSON split within UTF-8 and accepts a final line without a newline', async () => {
+		const bytes = new TextEncoder().encode('{"message":{"content":"سلام 🌍"},"done":false}\n{"message":{"content":"!"},"done":true}');
+		const fetcher: typeof fetch = async () => new Response(new ReadableStream({ start(controller) { for (const byte of bytes) { controller.enqueue(Uint8Array.of(byte)); } controller.close(); } }), { headers: { 'Content-Type': 'application/x-ndjson' } });
+		let content = '';
+		await requestAIChat('http://localhost:11434', 'model', undefined, [], text => content += text, CancellationToken.None, fetcher);
+		assert.strictEqual(content, 'سلام 🌍!');
+	});
+
+	test('supports Azure api-key and explicit bearer or unauthenticated gateways', async () => {
+		const seen: { url: string; bearer: string | null; key: string | null }[] = [];
+		const fetcher: typeof fetch = async (url, init) => {
+			const headers = new Headers(init?.headers);
+			seen.push({ url: String(url), bearer: headers.get('Authorization'), key: headers.get('api-key') });
+			return new Response('{"choices":[{"message":{"content":"OK"}}]}', { headers: { 'Content-Type': 'application/json' } });
+		};
+		for (const authentication of ['auto', 'bearer', 'none'] as const) {
+			await requestAIChat('https://resource.openai.azure.com', 'deployment', 'test-key', [], () => { }, CancellationToken.None, fetcher, 'chat', { authentication, apiVersion: '2024-10-21' });
+		}
+		assert.deepStrictEqual(seen.map(item => [item.bearer, item.key]), [[null, 'test-key'], ['Bearer test-key', null], [null, null]]);
+	});
+
+	test('reports useful provider errors and removes a key echoed by the provider', async () => {
+		const fetcher: typeof fetch = async () => new Response('{"error":{"message":"Invalid model; key=test-secret"}}', { status: 400, headers: { 'Content-Type': 'application/json' } });
+		await assert.rejects(requestAIChat('https://example.com/v1', 'model', 'test-secret', [], () => { }, CancellationToken.None, fetcher), error => error instanceof Error && error.message.includes('HTTP 400') && error.message.includes('Invalid model') && !error.message.includes('test-secret'));
+		for (const apiFormat of ['responses', 'anthropic', 'gemini'] as const) {
+			const failed: typeof fetch = async () => new Response('data: {"error":{"message":"Model unavailable"}}\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+			await assert.rejects(requestAIChat('https://example.com/v1', 'model', undefined, [], () => { }, CancellationToken.None, failed, 'chat', { apiFormat }), /Model unavailable/);
+		}
+	});
+
+	test('does not send conversation storage metadata to providers', async () => {
+		let body = '';
+		const fetcher: typeof fetch = async (_url, init) => { body = String(init?.body); return new Response('{"choices":[{"message":{"content":"OK"}}]}', { headers: { 'Content-Type': 'application/json' } }); };
+		const message = { role: 'user', content: 'Hello', attachments: [{ uri: 'file:///private/path' }], model: 'old-model', mode: 'agent' } as const;
+		await requestAIChat('https://example.com/v1', 'model', undefined, [message], () => { }, CancellationToken.None, fetcher);
+		assert.deepStrictEqual(JSON.parse(body).messages.slice(1), [{ role: 'user', content: 'Hello' }]);
+	});
+
+	test('accepts gateways returning plain JSON without a JSON content type', async () => {
+		const fetcher: typeof fetch = async () => new Response('{"choices":[{"message":{"content":"Gateway answer"}}]}');
+		let content = '';
+		await requestAIChat('https://example.com/v1', 'model', undefined, [], text => content += text, CancellationToken.None, fetcher);
+		assert.strictEqual(content, 'Gateway answer');
 	});
 });

@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { VSBuffer } from '../../../../../../base/common/buffer.js';
+import { mainWindow } from '../../../../../../base/browser/window.js';
 import { Disposable } from '../../../../../../base/common/lifecycle.js';
 import { onUnexpectedError } from '../../../../../../base/common/errors.js';
 import { URI } from '../../../../../../base/common/uri.js';
@@ -33,7 +34,9 @@ class GraphitePreview extends Disposable {
 			for (const [name, content] of Object.entries(files)) {
 				await provider.writeFile(URI.joinPath(root, name), VSBuffer.fromString(content).buffer, { create: true, overwrite: true, unlock: false, atomic: false });
 			}
-			await editorService.openEditor({ resource: URI.joinPath(root, 'src/workspace.ts'), options: { pinned: true } });
+			if (!new URL(mainWindow.location.href).searchParams.has('home')) {
+				await editorService.openEditor({ resource: URI.joinPath(root, 'src/workspace.ts'), options: { pinned: true } });
+			}
 		})().catch(onUnexpectedError);
 	}
 }

@@ -1,0 +1,21 @@
+{
+  "checks": [
+    "light default, bundled interface font, and quiet suggestion rows",
+    "one primary assistant",
+    "configure and test model connection",
+    "attach, send, Persian text, and code actions",
+    "session, model, and draft survive reload",
+    "error preserves prompt and retry succeeds",
+    "cancel an active streamed response",
+    "Agent reads a file, proposes an edit, opens diff, applies, and undoes",
+    "neutral dark theme",
+    "light theme",
+    "high contrast and keyboard navigation",
+    "narrow viewport and reduced motion",
+    "compact density retains the composer and native layout",
+    "first launch in a narrow window keeps all welcome actions visible"
+  ],
+  "requests": 7,
+  "toolSteps": 2,
+  "errors": []
+}
