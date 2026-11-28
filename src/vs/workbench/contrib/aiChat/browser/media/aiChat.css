@@ -20,7 +20,6 @@
 	display: none !important;
 }
 
-.ai-chat .ai-chat-toolbar,
 .ai-chat .ai-chat-heading,
 .ai-chat .ai-chat-composer-actions,
 .ai-chat .ai-chat-message-header,
@@ -28,13 +27,6 @@
 	display: flex;
 	align-items: center;
 	gap: var(--vscode-spacing-size80);
-}
-
-.ai-chat .ai-chat-toolbar {
-	padding: 0 var(--vscode-spacing-size160) var(--vscode-spacing-size120);
-	flex-shrink: 0;
-	color: var(--vscode-descriptionForeground);
-	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-widget-border, transparent);
 }
 
 .ai-chat .ai-chat-button {
@@ -80,15 +72,16 @@
 }
 
 .ai-chat .ai-chat-provider {
-	flex: 0 1 auto;
-	max-width: calc(100% - var(--vscode-spacing-size400));
+	max-width: 100%;
 	justify-content: flex-start;
 	flex-direction: row-reverse;
 	font-size: var(--vscode-fontSize-label1);
 }
 
-.ai-chat .ai-chat-toolbar > .ai-chat-icon-button {
-	margin-inline-start: auto;
+.ai-chat .ai-chat-menu-anchor.ai-chat-model-anchor {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 180px;
 }
 
 .ai-chat .ai-chat-button-label {
@@ -101,13 +94,21 @@
 	margin-right: auto;
 }
 
+.ai-chat .ai-chat-transcript-wrap {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+
 .ai-chat .ai-chat-transcript {
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
 	overflow-x: hidden;
 	overscroll-behavior: contain;
-	padding: 0 var(--vscode-spacing-size200);
+	padding: 0 var(--vscode-spacing-size160);
 	scrollbar-width: thin;
 	scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
 }
@@ -193,17 +194,65 @@
 
 .ai-chat .ai-chat-composer-area {
 	flex-shrink: 0;
-	padding: var(--vscode-spacing-size120) var(--vscode-spacing-size160);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size120) var(--vscode-spacing-size100);
 }
 
 .ai-chat .ai-chat-composer {
-	padding: var(--vscode-spacing-size80);
+	position: relative;
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size80);
 	border: var(--vscode-strokeThickness) solid var(--vscode-input-border, var(--vscode-widget-border, transparent));
 	border-radius: var(--vscode-cornerRadius-large);
 	background: var(--vscode-input-background);
 	color: var(--vscode-input-foreground);
 	box-shadow: 0 2px 8px var(--vscode-widget-shadow);
 	transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
+}
+
+.ai-chat .ai-chat-context {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	min-width: 0;
+	padding: 0 var(--vscode-spacing-size40) var(--vscode-spacing-size40);
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label2);
+}
+
+.ai-chat .ai-chat-context-item {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size40);
+	min-width: 0;
+	white-space: nowrap;
+}
+
+.ai-chat .ai-chat-context-computer {
+	flex: 0 0 auto;
+}
+
+.ai-chat .ai-chat-workspace {
+	flex: 1 1 auto;
+	min-width: 0;
+	max-width: none;
+	justify-content: flex-start;
+	padding: var(--vscode-spacing-size20) var(--vscode-spacing-size40);
+	font-size: inherit;
+}
+
+.ai-chat .ai-chat-workspace .ai-chat-button-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.ai-chat .ai-chat-context-actions {
+	flex: 0 0 auto;
+	margin-inline-start: auto;
+}
+
+.ai-chat .ai-chat-context-actions .ai-chat-icon-button {
+	min-width: var(--vscode-spacing-size240);
+	min-height: var(--vscode-spacing-size240);
+	padding: 0;
 }
 
 .ai-chat .ai-chat-composer:focus-within {
@@ -215,16 +264,16 @@
 	display: block;
 	box-sizing: border-box;
 	width: 100%;
-	min-height: 76px;
-	max-height: 200px;
-	padding: var(--vscode-spacing-size80);
+	min-height: 54px;
+	max-height: 180px;
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size60);
 	resize: none;
 	border: none;
 	outline: none !important;
 	background: transparent;
 	color: inherit;
 	font: inherit;
-	line-height: 1.6;
+	line-height: 1.45;
 }
 
 .ai-chat .ai-chat-input::placeholder {
@@ -232,12 +281,170 @@
 }
 
 .ai-chat .ai-chat-composer-actions {
-	padding: var(--vscode-spacing-size40);
+	position: relative;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size40);
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size20) 0;
 }
 
 .ai-chat .ai-chat-mode {
 	color: var(--vscode-descriptionForeground);
-	font-size: var(--vscode-fontSize-label1);
+	font-size: var(--vscode-fontSize-label2);
+}
+
+.ai-chat .ai-chat-approval,
+.ai-chat .ai-chat-effort {
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label2);
+}
+
+.ai-chat .ai-chat-approval {
+	border-radius: var(--vscode-cornerRadius-circle);
+	background: var(--vscode-badge-background);
+	color: var(--vscode-badge-foreground);
+}
+
+.ai-chat .ai-chat-composer-tools,
+.ai-chat .ai-chat-composer-models {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size40);
+	min-width: 0;
+	max-width: 100%;
+}
+
+.ai-chat .ai-chat-composer-tools {
+	flex-wrap: wrap;
+}
+
+.ai-chat .ai-chat-composer-models {
+	margin-inline-start: auto;
+}
+
+.ai-chat .ai-chat-menu-anchor {
+	position: relative;
+	display: inline-flex;
+	flex: 0 0 auto;
+	max-width: 100%;
+}
+
+.ai-chat .ai-chat-popover {
+	position: absolute;
+	z-index: 20;
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	width: min(320px, calc(100cqw - var(--vscode-spacing-size240)));
+	max-width: calc(100vw - var(--vscode-spacing-size240));
+	max-height: min(420px, 55vh);
+	overflow-y: auto;
+	padding: var(--vscode-spacing-size60);
+	border: var(--vscode-strokeThickness) solid var(--vscode-menu-border, var(--vscode-widget-border, transparent));
+	border-radius: var(--vscode-cornerRadius-large);
+	background: var(--vscode-menu-background, var(--vscode-editorWidget-background, var(--vscode-editor-background)));
+	color: var(--vscode-menu-foreground, var(--vscode-foreground));
+	box-shadow: 0 8px 24px var(--vscode-widget-shadow);
+}
+
+.ai-chat .ai-chat-popover-below {
+	width: min(280px, calc(100cqw - var(--vscode-spacing-size240)));
+	max-width: calc(100vw - var(--vscode-spacing-size240));
+}
+
+.ai-chat .ai-chat-add-menu {
+	width: min(360px, calc(100cqw - var(--vscode-spacing-size240)));
+	max-width: calc(100vw - var(--vscode-spacing-size240));
+}
+
+.ai-chat .ai-chat-effort-menu {
+	width: min(280px, calc(100cqw - var(--vscode-spacing-size240)));
+	max-width: calc(100vw - var(--vscode-spacing-size240));
+}
+
+.ai-chat .ai-chat-effort-menu .ai-chat-menu-description:empty {
+	display: none;
+}
+
+.ai-chat .ai-chat-menu-note {
+	margin: var(--vscode-spacing-size80);
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label2);
+	line-height: 1.5;
+}
+
+.ai-chat .ai-chat-menu-option {
+	display: grid;
+	grid-template-columns: var(--vscode-spacing-size240) minmax(0, 1fr) var(--vscode-spacing-size160);
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	min-height: var(--vscode-spacing-size400);
+	padding: var(--vscode-spacing-size80);
+	border: var(--vscode-strokeThickness) solid transparent;
+	border-radius: var(--vscode-cornerRadius-small);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+
+.ai-chat .ai-chat-menu-option:hover,
+.ai-chat .ai-chat-menu-option:focus-visible {
+	background: var(--vscode-list-hoverBackground, var(--vscode-toolbar-hoverBackground));
+}
+
+.ai-chat .ai-chat-menu-option:disabled {
+	color: var(--vscode-disabledForeground);
+	cursor: default;
+	background: transparent;
+}
+
+.ai-chat .ai-chat-menu-option:disabled .ai-chat-menu-icon,
+.ai-chat .ai-chat-menu-option:disabled .ai-chat-menu-description {
+	color: inherit;
+}
+
+.ai-chat .ai-chat-menu-option:focus-visible {
+	outline: var(--vscode-strokeThickness) solid var(--vscode-focusBorder);
+	outline-offset: -1px;
+}
+
+.ai-chat .ai-chat-menu-icon {
+	color: var(--vscode-descriptionForeground);
+	text-align: center;
+}
+
+.ai-chat .ai-chat-menu-copy {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	gap: var(--vscode-spacing-size20);
+}
+
+.ai-chat .ai-chat-menu-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ai-chat .ai-chat-menu-description {
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label2);
+	line-height: 1.35;
+}
+
+.ai-chat .ai-chat-menu-check {
+	color: var(--vscode-focusBorder);
+	opacity: 0;
+}
+
+.ai-chat .ai-chat-menu-option.checked .ai-chat-menu-check {
+	opacity: 1;
+}
+
+.ai-chat .ai-chat-approval-menu [data-value="full"] .ai-chat-menu-icon {
+	color: var(--vscode-editorWarning-foreground, var(--vscode-descriptionForeground));
 }
 
 .ai-chat .ai-chat-send,
@@ -247,7 +454,8 @@
 }
 
 .ai-chat .ai-chat-send {
-	margin-inline-start: auto;
+	flex-shrink: 0;
+	border-radius: var(--vscode-cornerRadius-circle);
 }
 
 .ai-chat .ai-chat-send:disabled {
@@ -341,7 +549,8 @@
 }
 
 .ai-chat .ai-chat-connection {
-	flex-shrink: 0;
+	flex-shrink: 1;
+	min-height: 0;
 	max-height: 65%;
 	overflow-y: auto;
 	padding: var(--vscode-spacing-size200) var(--vscode-spacing-size160);
@@ -404,18 +613,28 @@
 
 .ai-chat .ai-chat-heading {
 	flex-shrink: 0;
-	padding: var(--vscode-spacing-size120) var(--vscode-spacing-size160) var(--vscode-spacing-size40);
+	min-width: 0;
+	gap: var(--vscode-spacing-size40);
+	padding: var(--vscode-spacing-size100) var(--vscode-spacing-size120) var(--vscode-spacing-size40);
 }
 
 .ai-chat .ai-chat-session-title {
-	flex: 1;
+	flex: 1 1 0%;
+	min-width: 0;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	justify-content: flex-start;
+	text-align: start;
+	padding-inline: var(--vscode-spacing-size60);
 	font-weight: var(--vscode-fontWeight-semiBold);
 	font-size: var(--vscode-fontSize-body1);
 }
 
 .ai-chat .ai-chat-session-title > .codicon {
 	order: 1;
+	flex-shrink: 0;
 	color: var(--vscode-descriptionForeground);
 	opacity: 0;
 }
@@ -423,6 +642,185 @@
 .ai-chat .ai-chat-session-title:hover > .codicon,
 .ai-chat .ai-chat-session-title:focus-visible > .codicon {
 	opacity: 1;
+}
+
+.ai-chat .ai-chat-token-pill {
+	flex-shrink: 0;
+	gap: var(--vscode-spacing-size40);
+	padding: var(--vscode-spacing-size20) var(--vscode-spacing-size80);
+	min-height: var(--vscode-spacing-size280);
+	border-radius: var(--vscode-cornerRadius-circle);
+	background: var(--vscode-editorWidget-background, var(--vscode-toolbar-hoverBackground));
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, transparent);
+	color: var(--vscode-foreground);
+	font-size: var(--vscode-fontSize-label2);
+	font-variant-numeric: tabular-nums;
+}
+
+.ai-chat .ai-chat-token-pill.active {
+	border-color: var(--vscode-focusBorder);
+	background: var(--vscode-list-activeSelectionBackground, var(--vscode-toolbar-hoverBackground));
+	color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+}
+
+.ai-chat .ai-chat-token-ring {
+	width: 14px;
+	height: 14px;
+	flex-shrink: 0;
+	transform: rotate(-90deg);
+}
+
+.ai-chat .ai-chat-token-ring-track {
+	fill: none;
+	stroke: var(--vscode-widget-border, currentColor);
+	opacity: 0.35;
+	stroke-width: 2;
+}
+
+.ai-chat .ai-chat-token-ring-progress {
+	fill: none;
+	stroke: var(--vscode-progressBar-background, var(--vscode-focusBorder));
+	stroke-width: 2;
+	stroke-linecap: round;
+	transition: stroke-dashoffset 180ms ease-out;
+}
+
+.ai-chat .ai-chat-token-pill-label {
+	line-height: 1;
+}
+
+.ai-chat .ai-chat-context-panel {
+	flex-shrink: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	margin: var(--vscode-spacing-size40) var(--vscode-spacing-size120) var(--vscode-spacing-size80);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, transparent);
+	border-radius: var(--vscode-cornerRadius-large);
+	background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+	box-shadow: 0 4px 16px var(--vscode-widget-shadow);
+	overflow: hidden;
+}
+
+.ai-chat .ai-chat-context-panel[hidden] {
+	display: none;
+}
+
+.ai-chat .ai-chat-context-panel-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+	border-bottom: var(--vscode-strokeThickness) solid var(--vscode-widget-border, transparent);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.ai-chat .ai-chat-context-panel-header h3 {
+	margin: 0;
+	font-size: inherit;
+	font-weight: inherit;
+}
+
+.ai-chat .ai-chat-context-panel-body {
+	overflow-y: auto;
+	max-height: min(380px, 50vh);
+	padding: var(--vscode-spacing-size120);
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size100);
+	scrollbar-width: thin;
+}
+
+.ai-chat .ai-chat-context-meter {
+	height: 4px;
+	width: 100%;
+	border-radius: var(--vscode-cornerRadius-circle);
+	background: var(--vscode-scrollbarSlider-background, rgba(128, 128, 128, 0.25));
+	overflow: hidden;
+}
+
+.ai-chat .ai-chat-context-meter-fill {
+	height: 100%;
+	border-radius: var(--vscode-cornerRadius-circle);
+	background: var(--vscode-progressBar-background, var(--vscode-focusBorder));
+	transition: width 180ms ease-out;
+}
+
+.ai-chat .ai-chat-context-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+}
+
+.ai-chat .ai-chat-context-stat {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.ai-chat .ai-chat-context-stat-label {
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label2);
+}
+
+.ai-chat .ai-chat-context-stat-value {
+	font-size: var(--vscode-fontSize-label1);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	font-variant-numeric: tabular-nums;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ai-chat .ai-chat-context-turns-title {
+	margin: 0;
+	padding-top: var(--vscode-spacing-size40);
+	border-top: var(--vscode-strokeThickness) solid var(--vscode-widget-border, transparent);
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}
+
+.ai-chat .ai-chat-context-turns {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size40);
+}
+
+.ai-chat .ai-chat-context-turn {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size80);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, transparent);
+	border-radius: var(--vscode-cornerRadius-small);
+	background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+}
+
+.ai-chat .ai-chat-context-turn-meta {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vscode-spacing-size80);
+	font-size: var(--vscode-fontSize-label2);
+}
+
+.ai-chat .ai-chat-context-turn-role {
+	font-weight: var(--vscode-fontWeight-semiBold);
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ai-chat .ai-chat-context-turn-usage {
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label2);
+	font-variant-numeric: tabular-nums;
+	overflow-wrap: anywhere;
 }
 
 .ai-chat .ai-chat-attachments {
@@ -483,11 +881,206 @@
 	margin-block: var(--vscode-spacing-size80);
 }
 
+.ai-chat .ai-chat-proposal-header {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size80);
+	flex-wrap: wrap;
+}
+
+.ai-chat .ai-chat-proposal-badge {
+	padding: 2px var(--vscode-spacing-size60);
+	border-radius: var(--vscode-cornerRadius-small);
+	background: var(--vscode-badge-background);
+	color: var(--vscode-badge-foreground);
+	font-size: var(--vscode-fontSize-label2);
+}
+
+.ai-chat .ai-chat-activity {
+	margin-bottom: var(--vscode-spacing-size120);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, transparent);
+	border-radius: var(--vscode-cornerRadius-medium);
+	background: var(--vscode-editorWidget-background, var(--vscode-textCodeBlock-background));
+	overflow: hidden;
+}
+
+.ai-chat .ai-chat-activity-toggle {
+	width: 100%;
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size40) var(--vscode-spacing-size60);
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size100);
+	border: none;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	font-size: var(--vscode-fontSize-label2);
+	text-align: start;
+	cursor: pointer;
+	min-width: 0;
+}
+
+.ai-chat .ai-chat-activity-toggle:hover {
+	background: var(--vscode-toolbar-hoverBackground);
+}
+
+.ai-chat .ai-chat-activity-toggle:focus-visible {
+	outline: var(--vscode-strokeThickness) solid var(--vscode-focusBorder);
+	outline-offset: -1px;
+}
+
+.ai-chat .ai-chat-activity-status {
+	flex-shrink: 0;
+	color: var(--vscode-descriptionForeground);
+}
+
+.ai-chat .ai-chat-activity-primary {
+	font-weight: var(--vscode-fontWeight-semiBold);
+	color: var(--vscode-foreground);
+	white-space: nowrap;
+}
+
+.ai-chat .ai-chat-activity-meta {
+	color: var(--vscode-descriptionForeground);
+	overflow-wrap: anywhere;
+	line-height: 1.35;
+	min-width: 0;
+	flex: 1 1 auto;
+}
+
+.ai-chat .ai-chat-activity-chevron {
+	flex-shrink: 0;
+	color: var(--vscode-descriptionForeground);
+	margin-inline-start: auto;
+}
+
+.ai-chat .ai-chat-activity-body {
+	border-top: var(--vscode-strokeThickness) solid var(--vscode-widget-border, transparent);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size100);
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size80);
+}
+
+.ai-chat .ai-chat-thinking {
+	border-inline-start: 2px solid var(--vscode-widget-border, var(--vscode-descriptionForeground));
+	padding-inline-start: var(--vscode-spacing-size100);
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.ai-chat .ai-chat-thinking-label {
+	font-size: var(--vscode-fontSize-label2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+	margin-bottom: var(--vscode-spacing-size40);
+}
+
+.ai-chat .ai-chat-thinking-text {
+	margin: 0;
+	white-space: pre-wrap;
+	word-break: break-word;
+	max-height: 220px;
+	overflow-y: auto;
+	line-height: 1.5;
+	font-family: inherit;
+}
+
+.ai-chat .ai-chat-steps {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size60);
+}
+
+.ai-chat .ai-chat-step {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vscode-spacing-size40);
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size80);
+	border-radius: var(--vscode-cornerRadius-small);
+	background: var(--vscode-editor-background);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, transparent);
+	font-size: var(--vscode-fontSize-label2);
+}
+
+.ai-chat .ai-chat-step-row {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	min-width: 0;
+}
+
+.ai-chat .ai-chat-step-icon {
+	flex-shrink: 0;
+	color: var(--vscode-descriptionForeground);
+}
+
+.ai-chat .ai-chat-step[data-state="error"] .ai-chat-step-icon,
+.ai-chat .ai-chat-step[data-state="error"] .ai-chat-step-status {
+	color: var(--vscode-errorForeground);
+}
+
+.ai-chat .ai-chat-step[data-state="waiting"] .ai-chat-step-status {
+	color: var(--vscode-editorWarning-foreground, var(--vscode-focusBorder));
+}
+
+.ai-chat .ai-chat-step-label {
+	font-weight: var(--vscode-fontWeight-semiBold);
+	white-space: nowrap;
+}
+
+.ai-chat .ai-chat-step-path {
+	color: var(--vscode-descriptionForeground);
+	font-family: var(--monaco-monospace-font);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-width: 0;
+	flex: 1;
+}
+
+.ai-chat .ai-chat-step-status {
+	flex-shrink: 0;
+	color: var(--vscode-descriptionForeground);
+	margin-inline-start: auto;
+	white-space: nowrap;
+}
+
+.ai-chat .ai-chat-step-detail {
+	color: var(--vscode-descriptionForeground);
+	font-family: var(--monaco-monospace-font);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding-inline-start: var(--vscode-spacing-size200);
+}
+
+.ai-chat .ai-chat-step-approval {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size60);
+	padding-top: var(--vscode-spacing-size40);
+	padding-inline-start: var(--vscode-spacing-size200);
+}
+
+.ai-chat .ai-chat-step-approval .ai-chat-button {
+	font-size: var(--vscode-fontSize-label2);
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size80);
+	border-color: var(--vscode-widget-border, transparent);
+}
+
+.ai-chat .ai-chat-step-approval .ai-chat-primary {
+	border-color: transparent;
+}
+
 .ai-chat .ai-chat-jump {
 	position: absolute;
-	bottom: 220px;
-	align-self: center;
-	z-index: 1;
+	bottom: var(--vscode-spacing-size80);
+	left: 50%;
+	transform: translateX(-50%);
+	max-width: calc(100% - var(--vscode-spacing-size200));
+	z-index: 2;
 	background: var(--vscode-button-secondaryBackground);
 	color: var(--vscode-button-secondaryForeground);
 	box-shadow: 0 2px 8px var(--vscode-widget-shadow);
@@ -521,10 +1114,87 @@
 
 .modern-ui-compact .ai-chat .ai-chat-heading,
 .modern-ui-compact .ai-chat .ai-chat-composer-area {
-	padding: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size80);
 }
 
-@container (max-width: 340px) {
+.modern-ui-compact .ai-chat .ai-chat-input {
+	min-height: 44px;
+	max-height: 150px;
+}
+
+@container (max-width: 360px) {
+	.ai-chat .ai-chat-heading {
+		padding: var(--vscode-spacing-size60) var(--vscode-spacing-size80) var(--vscode-spacing-size40);
+		gap: var(--vscode-spacing-size20);
+	}
+	.ai-chat .ai-chat-heading .ai-chat-icon-button {
+		min-width: var(--vscode-spacing-size240);
+		min-height: var(--vscode-spacing-size240);
+		padding: var(--vscode-spacing-size40);
+	}
+	.ai-chat .ai-chat-session-title {
+		padding-inline: var(--vscode-spacing-size40);
+		font-size: var(--vscode-fontSize-body2);
+	}
+	.ai-chat .ai-chat-session-title:not(:hover):not(:focus-visible) > .codicon {
+		display: none;
+	}
+	.ai-chat .ai-chat-token-pill {
+		padding: 2px var(--vscode-spacing-size60);
+		min-height: 22px;
+	}
+	.ai-chat .ai-chat-context-panel {
+		margin-inline: var(--vscode-spacing-size80);
+	}
+	.ai-chat .ai-chat-composer-area {
+		padding: var(--vscode-spacing-size60) var(--vscode-spacing-size80);
+	}
+	.ai-chat .ai-chat-composer {
+		padding: var(--vscode-spacing-size60);
+		border-radius: var(--vscode-cornerRadius-medium);
+	}
+	.ai-chat .ai-chat-input {
+		min-height: 44px;
+		max-height: 150px;
+		padding: var(--vscode-spacing-size20) var(--vscode-spacing-size40);
+		font-size: var(--vscode-fontSize-label1);
+	}
+	.ai-chat .ai-chat-composer-actions {
+		gap: var(--vscode-spacing-size20);
+		padding: var(--vscode-spacing-size20) 0 0;
+	}
+	.ai-chat .ai-chat-composer-tools {
+		gap: var(--vscode-spacing-size20);
+	}
+	.ai-chat .ai-chat-composer-models {
+		flex: 1 1 100%;
+		justify-content: flex-end;
+		margin-inline-start: 0;
+		gap: var(--vscode-spacing-size20);
+	}
+	.ai-chat .ai-chat-composer-models .ai-chat-menu-anchor {
+		flex: 0 1 auto;
+		min-width: 0;
+	}
+	.ai-chat .ai-chat-composer-models .ai-chat-button {
+		max-width: 100%;
+		overflow: hidden;
+	}
+	.ai-chat .ai-chat-composer-models .ai-chat-button-label {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.ai-chat .ai-chat-composer-actions .ai-chat-button {
+		padding: var(--vscode-spacing-size20) var(--vscode-spacing-size60);
+		min-height: var(--vscode-spacing-size240);
+		font-size: var(--vscode-fontSize-label2);
+	}
+	.ai-chat .ai-chat-composer-actions .ai-chat-send {
+		min-width: var(--vscode-spacing-size280);
+		min-height: var(--vscode-spacing-size280);
+		padding: var(--vscode-spacing-size40);
+	}
 	.ai-chat .ai-chat-welcome {
 		padding-block: var(--vscode-spacing-size160);
 	}
@@ -545,7 +1215,10 @@
 	}
 }
 
-@container (max-width: 300px) {
+@container (max-width: 320px) {
+	.ai-chat .ai-chat-context-computer-label {
+		display: none;
+	}
 	.ai-chat .ai-chat-transcript {
 		padding-inline: var(--vscode-spacing-size80);
 	}

@@ -19,6 +19,8 @@ import { LocalizationsUpdater } from './contrib/localizationsUpdater.js';
 import { LogsDataCleaner } from './contrib/logsDataCleaner.js';
 import { UnusedWorkspaceStorageDataCleaner } from './contrib/storageDataCleaner.js';
 import { AgentHostMcpOAuthMetadataService, agentHostMcpOAuthMetadataChannelName } from '../../../platform/agentHost/common/agentHostMcpOAuthMetadataService.js';
+import { aiApplicationsChannelName } from '../../../platform/ai/common/aiApplications.js';
+import { AIApplicationsChannel } from '../../../platform/ai/node/openCodeService.js';
 import { IChecksumService } from '../../../platform/checksum/common/checksumService.js';
 import { ChecksumService } from '../../../platform/checksum/node/checksumService.js';
 import { IConfigurationService } from '../../../platform/configuration/common/configuration.js';
@@ -456,6 +458,7 @@ class SharedProcessMain extends Disposable implements IClientConnectionFilter {
 		const channel = new ExtensionManagementChannel(accessor.get(IExtensionManagementService), () => null);
 		this.server.registerChannel('extensions', channel);
 		this.server.registerChannel(requestStreamChannelName, new NativeRequestStreamChannel());
+		this.server.registerChannel(aiApplicationsChannelName, new AIApplicationsChannel());
 
 		// Mcp Management
 		const mcpManagementChannel = new McpManagementChannel(accessor.get(IMcpManagementService), () => null);

@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { VSBuffer } from '../../../../base/common/buffer.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { CancellationError } from '../../../../base/common/errors.js';
 import { DisposableStore } from '../../../../base/common/lifecycle.js';
@@ -23,14 +24,42 @@ export interface IAIChatProposal {
 	readonly resource: URI;
 	readonly original: string;
 	readonly modified: string;
+	readonly isNewFile?: boolean;
 	state: 'pending' | 'accepted' | 'rejected';
 }
 
-interface IAIChatToolCall {
-	tool: 'list_files' | 'read_file' | 'diagnostics' | 'propose_edit';
+export interface IAIChatToolCall {
+	tool: string;
 	path: string;
+	recursive?: boolean;
+	query?: string;
 	original?: string;
 	modified?: string;
+	content?: string;
+}
+
+const IGNORED_DIRECTORIES = new Set(['node_modules', '.git', '.build', 'out', 'dist']);
+
+/** Reads one workspace tool request; execution still validates paths, trust, and file contents. */
+export function getAIChatToolCall(content: string): IAIChatToolCall | undefined {
+	const match = /^[ \t]*```ide-tool[^\S\r\n]*\r?\n(?<json>[\s\S]*?)^[ \t]*```[^\S\r\n]*$/m.exec(content);
+	if (!match) { return undefined; }
+	const call = JSON.parse(match.groups!.json.trim()) as Partial<IAIChatToolCall>;
+	const path = typeof call?.path === 'string' ? call.path
+		: (call?.tool === 'list_files' || call?.tool === 'search_text' || call?.tool === 'diagnostics') && call.path === undefined ? '.'
+			: undefined;
+	if (!call || typeof call.tool !== 'string' || typeof path !== 'string') {
+		throw new Error(localize('aiChat.invalidTool', "The model requested an invalid tool. Try again with a more specific instruction."));
+	}
+	return {
+		tool: call.tool,
+		path,
+		recursive: call.recursive,
+		query: call.query,
+		original: call.original,
+		modified: call.modified,
+		content: call.content,
+	};
 }
 
 /** Workspace tools and reviewed edits. UI code never writes files directly. */
@@ -51,6 +80,12 @@ export class AIChatTools {
 	}
 
 	async attachment(resource: URI): Promise<IAIChatAttachment> {
+		const stat = await this.fileService.resolve(resource, { resolveMetadata: true });
+		if (stat.isDirectory) {
+			const children = (stat.children || []).slice(0, 100).map(child => child.name + (child.isDirectory ? '/' : ''));
+			return { uri: resource.toString(), label: basename(resource) + '/', content: `Attached folder listing: ${basename(resource)}\n\n${children.join('\n') || '(empty)'}${(stat.children?.length || 0) > 100 ? '\n[Listing truncated to 100 entries.]' : ''}`.slice(0, 20_000) };
+		}
+		if ((stat.size || 0) > 1_000_000) { throw new Error(localize('aiChat.largeAttachment', "This file is too large to attach. Attach a selection from the editor instead.")); }
 		const reference = await this.modelService.createModelReference(resource);
 		try {
 			const model = reference.object.textEditorModel;
@@ -60,26 +95,67 @@ export class AIChatTools {
 	}
 
 	async execute(content: string, readFiles: Map<string, string>, token: CancellationToken): Promise<{ text: string; proposal?: IAIChatProposal } | undefined> {
-		const match = /^```ide-tool\s*\r?\n(?<json>[\s\S]*?)^```/m.exec(content);
-		if (!match) { return undefined; }
+		const call = getAIChatToolCall(content);
+		if (!call) { return undefined; }
 		if (token.isCancellationRequested) { throw new CancellationError(); }
 		if (!this.trustService.isWorkspaceTrusted()) {
 			throw new Error(localize('aiChat.trust', "Trust this workspace before using Agent tools."));
 		}
-		const call = JSON.parse(match.groups!.json) as IAIChatToolCall;
-		if (!call || typeof call.path !== 'string') {
-			throw new Error(localize('aiChat.invalidTool', "The model requested an invalid tool. Try again with a more specific instruction."));
-		}
 		const resource = this.resolvePath(call.path);
 		if (call.tool === 'list_files') {
+			if (call.recursive) {
+				const entries = await this.walkFiles(resource, call.path.trim() === '.' || !call.path.trim() ? '' : call.path.trim().replace(/\\/g, '/').replace(/\/+$/, ''), 200, token);
+				return { text: entries.join('\n') || '(empty)' };
+			}
 			const stat = await this.fileService.resolve(resource);
 			return { text: (stat.children || []).slice(0, 100).map(child => child.name + (child.isDirectory ? '/' : '')).join('\n') || '(empty)' };
 		}
+		if (call.tool === 'search_text') {
+			const query = typeof call.query === 'string' ? call.query.trim() : '';
+			if (!query) { throw new Error(localize('aiChat.searchQueryRequired', "Enter a non-empty search query for search_text.")); }
+			const matches = await this.searchTextInWorkspace(resource, call.path.trim() === '.' || !call.path.trim() ? '' : call.path.trim().replace(/\\/g, '/').replace(/\/+$/, ''), query, token);
+			return { text: matches.join('\n') || 'No matches found.' };
+		}
 		if (call.tool === 'diagnostics') {
-			return { text: JSON.stringify(this.markerService.read({ resource, take: 40 }).map(marker => ({ line: marker.startLineNumber, severity: marker.severity, message: marker.message }))) };
+			const isRoot = !call.path.trim() || call.path.trim() === '.' || call.path.trim() === './';
+			const markers = this.markerService.read(isRoot ? { take: 40 } : { resource, take: 40 });
+			return { text: JSON.stringify(markers.map(marker => ({ file: basename(marker.resource), line: marker.startLineNumber, severity: marker.severity, message: marker.message }))) };
+		}
+		if (call.tool === 'write_file' || call.tool === 'create_file') {
+			const nextContent = typeof call.content === 'string' ? call.content : typeof call.modified === 'string' ? call.modified : undefined;
+			if (typeof nextContent !== 'string') {
+				throw new Error(localize('aiChat.writeContentRequired', "write_file requires a string content field."));
+			}
+			let exists = false;
+			try {
+				await this.fileService.stat(resource);
+				exists = true;
+			} catch {
+				exists = false;
+			}
+			if (!exists) {
+				return {
+					text: 'New file proposed for user review; it has NOT been applied.',
+					proposal: { resource, original: '', modified: nextContent, isNewFile: true, state: 'pending' },
+				};
+			}
+			const reference = await this.modelService.createModelReference(resource);
+			try {
+				if (token.isCancellationRequested) { throw new CancellationError(); }
+				const original = reference.object.textEditorModel.getValue();
+				if (original !== '' && readFiles.get(resource.toString()) !== original) {
+					throw new Error(localize('aiChat.readFirst', "The file must be read again before proposing a change."));
+				}
+				return {
+					text: 'Change proposed for user review; it has NOT been applied.',
+					proposal: { resource, original, modified: nextContent, state: 'pending' },
+				};
+			} finally {
+				reference.dispose();
+			}
 		}
 		if (call.tool !== 'read_file' && call.tool !== 'propose_edit') {
-			throw new Error(localize('aiChat.unknownTool', "This tool is not available. Agent supports reading files, listing folders, diagnostics, and reviewed edits."));
+			throw new Error(localize('aiChat.unknownTool', "This tool is not available. Agent supports listing folders, searching text, reading files, diagnostics, creating files, and reviewed edits."));
 		}
 		const stat = await this.fileService.stat(resource);
 		if (stat.size > 1_000_000) { throw new Error(localize('aiChat.largeFile', "This file is too large for Agent. Attach a selection instead.")); }
@@ -94,24 +170,103 @@ export class AIChatTools {
 			if (readFiles.get(resource.toString()) !== original) {
 				throw new Error(localize('aiChat.readFirst', "The file must be read again before proposing a change."));
 			}
-			if (typeof call.original !== 'string' || !call.original || typeof call.modified !== 'string' || original.split(call.original).length !== 2) {
+			if (typeof call.original !== 'string' || typeof call.modified !== 'string') {
 				throw new Error(localize('aiChat.uniqueEdit', "The proposed edit must identify exactly one existing text span."));
 			}
-			return { text: 'Change proposed for user review; it has NOT been applied.', proposal: { resource, original, modified: original.replace(call.original, () => call.modified!), state: 'pending' } };
+			let modified: string | undefined;
+			if (call.original === '' && original === '') {
+				modified = call.modified;
+			} else if (call.original && original.split(call.original).length === 2) {
+				modified = original.replace(call.original, () => call.modified!);
+			} else if (call.original && original.includes('\r\n') && !call.original.includes('\r\n')) {
+				const crlfOriginal = call.original.replace(/\r?\n/g, '\r\n');
+				if (original.split(crlfOriginal).length === 2) {
+					modified = original.replace(crlfOriginal, () => call.modified!.replace(/\r?\n/g, '\r\n'));
+				}
+			}
+			if (modified === undefined) {
+				throw new Error(localize('aiChat.uniqueEdit', "The proposed edit must identify exactly one existing text span."));
+			}
+			return { text: 'Change proposed for user review; it has NOT been applied.', proposal: { resource, original, modified, state: 'pending' } };
 		} finally {
 			reference.dispose();
 		}
 	}
 
+	private async walkFiles(root: URI, prefix: string, limit: number, token: CancellationToken): Promise<string[]> {
+		const results: string[] = [];
+		const queue: { uri: URI; rel: string }[] = [{ uri: root, rel: prefix }];
+		while (queue.length && results.length < limit) {
+			if (token.isCancellationRequested) { throw new CancellationError(); }
+			const current = queue.shift()!;
+			const stat = await this.fileService.resolve(current.uri);
+			for (const child of stat.children || []) {
+				if (results.length >= limit) { break; }
+				if (child.isDirectory && IGNORED_DIRECTORIES.has(child.name)) { continue; }
+				const rel = current.rel ? `${current.rel}/${child.name}` : child.name;
+				results.push(rel + (child.isDirectory ? '/' : ''));
+				if (child.isDirectory) {
+					queue.push({ uri: child.resource, rel });
+				}
+			}
+		}
+		return results;
+	}
+
+	private async searchTextInWorkspace(root: URI, prefix: string, query: string, token: CancellationToken): Promise<string[]> {
+		const needle = query.toLowerCase();
+		const matches: string[] = [];
+		const queue: { uri: URI; rel: string }[] = [{ uri: root, rel: prefix }];
+		while (queue.length && matches.length < 50) {
+			if (token.isCancellationRequested) { throw new CancellationError(); }
+			const current = queue.shift()!;
+			const stat = await this.fileService.resolve(current.uri, { resolveMetadata: true });
+			if (!stat.isDirectory) {
+				await this.searchFile(stat.resource, current.rel || basename(stat.resource), stat.size, needle, matches);
+				continue;
+			}
+			for (const child of stat.children || []) {
+				if (matches.length >= 50) { break; }
+				if (child.isDirectory && IGNORED_DIRECTORIES.has(child.name)) { continue; }
+				const rel = current.rel ? `${current.rel}/${child.name}` : child.name;
+				if (child.isDirectory) {
+					queue.push({ uri: child.resource, rel });
+				} else {
+					await this.searchFile(child.resource, rel, child.size, needle, matches);
+				}
+			}
+		}
+		return matches;
+	}
+
+	private async searchFile(resource: URI, rel: string, size: number | undefined, needle: string, matches: string[]): Promise<void> {
+		if ((size || 0) > 512_000) { return; }
+		try {
+			const content = (await this.fileService.readFile(resource)).value;
+			const text = content.toString();
+			if (text.includes('\0')) { return; }
+			const lines = text.split(/\r?\n/);
+			for (let i = 0; i < lines.length && matches.length < 50; i++) {
+				if (lines[i].toLowerCase().includes(needle)) {
+					matches.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 200)}`);
+				}
+			}
+		} catch { /* Ignore unreadable or binary files during workspace search. */ }
+	}
+
 	private resolvePath(path: string): URI {
-		const normalized = path.replace(/\\/g, '/');
-		if (normalized.startsWith('/') || normalized.includes(':') || normalized.split('/').includes('..') || normalized.includes('\0')) {
+		const raw = path.trim().replace(/\\/g, '/');
+		if (raw.startsWith('/') || raw.includes(':') || raw.split('/').includes('..') || raw.includes('\0')) {
 			throw new Error(localize('aiChat.workspacePath', "Use a relative path inside the current workspace."));
 		}
+		const normalized = raw.replace(/\/+$/, '') || '.';
 		const folders = this.workspaceService.getWorkspace().folders;
-		const named = folders.find(folder => normalized.startsWith(folder.name + '/'));
+		const named = folders.find(folder => normalized === folder.name || normalized.startsWith(folder.name + '/'));
 		const folder = named || folders[0];
 		if (!folder) { throw new Error(localize('aiChat.workspaceRequired', "Open a workspace folder to use Agent tools.")); }
+		if (normalized === '.' || (named && normalized === named.name)) {
+			return folder.uri;
+		}
 		return joinPath(folder.uri, named ? normalized.slice(named.name.length + 1) : normalized);
 	}
 
@@ -133,6 +288,22 @@ export class AIChatTools {
 
 	async accept(proposal: IAIChatProposal): Promise<void> {
 		if (proposal.state !== 'pending') { return; }
+		if (proposal.isNewFile) {
+			let alreadyExists = false;
+			try {
+				await this.fileService.stat(proposal.resource);
+				alreadyExists = true;
+			} catch {
+				alreadyExists = false;
+			}
+			if (alreadyExists) {
+				throw new Error(localize('aiChat.staleNewFile', "This file already exists. Ask for a fresh proposal before applying it."));
+			}
+			await this.fileService.writeFile(proposal.resource, VSBuffer.fromString(proposal.modified));
+			proposal.state = 'accepted';
+			await this.editorService.openEditor({ resource: proposal.resource });
+			return;
+		}
 		const reference = await this.modelService.createModelReference(proposal.resource);
 		try {
 			const model = reference.object.textEditorModel;

@@ -44,6 +44,16 @@ test('preserves provider HTTP failures and JSON bodies', async () => {
 	assert.deepEqual({ status: response.status, body: await response.json() }, { status: 429, body: { error: { message: 'Invalid model' } } });
 });
 
+test('discovers local model catalogs using GET and rejects remote catalog requests', async () => {
+	let captured;
+	upstream = async (url, init) => { captured = { url: String(url), method: init.method, body: init.body }; return new Response('{"data":[{"id":"local-coder"}]}', { headers: { 'Content-Type': 'application/json' } }); };
+	const response = await send({ url: 'http://localhost:1234/v1/models', method: 'GET', headers: { accept: 'application/json' } });
+	assert.deepEqual({ status: response.status, body: await response.json(), captured }, { status: 200, body: { data: [{ id: 'local-coder' }] }, captured: { url: 'http://localhost:1234/v1/models', method: 'GET', body: undefined } });
+	const remote = await send({ url: 'https://remote.example/v1/models', method: 'GET', headers: {} });
+	assert.equal(remote.status, 400);
+	await remote.body?.cancel();
+});
+
 test('rejects other origins, missing origins, injected headers, URL credentials, and non-model paths', async () => {
 	upstream = async () => assert.fail('Invalid request reached upstream');
 	const results = [];

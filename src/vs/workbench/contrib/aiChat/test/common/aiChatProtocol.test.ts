@@ -7,7 +7,7 @@ import * as assert from 'assert';
 import { CancellationToken, CancellationTokenSource } from '../../../../../base/common/cancellation.js';
 import { isCancellationError } from '../../../../../base/common/errors.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { getAIChatApiFormat, getAIChatUrl, getChatCompletionsUrl, requestAIChat } from '../../common/aiChatProtocol.js';
+import { createThinkTagParser, getAIChatApiFormat, getAIChatUrl, getChatCompletionsUrl, IAIChatUsage, requestAIChat } from '../../common/aiChatProtocol.js';
 
 suite('AI Chat protocol', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -223,5 +223,55 @@ suite('AI Chat protocol', () => {
 		let content = '';
 		await requestAIChat('https://example.com/v1', 'model', undefined, [], text => content += text, CancellationToken.None, fetcher);
 		assert.strictEqual(content, 'Gateway answer');
+	});
+
+	test('sends real reasoning controls in each supported API format', async () => {
+		const requests: object[] = [];
+		for (const apiFormat of ['openai', 'responses', 'anthropic', 'gemini', 'ollama'] as const) {
+			const fetcher: typeof fetch = async (_url, init) => {
+				const body = JSON.parse(String(init?.body));
+				requests.push({ apiFormat, reasoning: body.reasoning_effort || body.reasoning || body.output_config || body.generationConfig?.thinkingConfig || body.think });
+				return new Response(JSON.stringify(apiFormat === 'responses' ? { output_text: 'OK' } : apiFormat === 'anthropic' ? { content: [{ type: 'text', text: 'OK' }] } : apiFormat === 'gemini' ? { candidates: [{ content: { parts: [{ text: 'OK' }] } }] } : apiFormat === 'ollama' ? { message: { content: 'OK' } } : { choices: [{ message: { content: 'OK' } }] }), { headers: { 'Content-Type': 'application/json' } });
+			};
+			await requestAIChat('https://example.com/v1', 'reasoning-model', undefined, [], () => { }, CancellationToken.None, fetcher, 'chat', { apiFormat, reasoningLevels: ['low', 'high'] }, 'high');
+		}
+		assert.deepStrictEqual(requests, [
+			{ apiFormat: 'openai', reasoning: 'high' }, { apiFormat: 'responses', reasoning: { effort: 'high' } },
+			{ apiFormat: 'anthropic', reasoning: { effort: 'high' } }, { apiFormat: 'gemini', reasoning: { thinkingLevel: 'HIGH' } }, { apiFormat: 'ollama', reasoning: 'high' },
+		]);
+	});
+
+	test('rejects an unadvertised reasoning level before sending a provider request', async () => {
+		await assert.rejects(requestAIChat('https://example.com/v1', 'model', undefined, [], () => { }, CancellationToken.None, async () => { throw new Error('Unexpected provider request'); }, 'chat', { reasoningLevels: ['low'] }, 'max'), /not available/);
+	});
+
+	test('streams reasoning content, usage metadata, and split <think> tags separately from final text', async () => {
+		const events = [
+			'data: {"choices":[{"delta":{"reasoning_content":"First thought. "}}]}\n\n',
+			'data: {"choices":[{"delta":{"content":"<thi"}}]}\n\n',
+			'data: {"choices":[{"delta":{"content":"nk>Hidden tag</th"}}]}\n\n',
+			'data: {"choices":[{"delta":{"content":"ink>Visible answer"}}],"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30,"completion_tokens_details":{"reasoning_tokens":7}}}\n\n',
+			'data: [DONE]\n\n',
+		];
+		const fetcher: typeof fetch = async () => new Response(events.join(''), { headers: { 'Content-Type': 'text/event-stream' } });
+		let text = '';
+		let thinking = '';
+		let usage: IAIChatUsage | undefined;
+		await requestAIChat('https://example.com/v1', 'reasoning-model', undefined, [{ role: 'user', content: 'Hi' }], chunk => text += chunk, CancellationToken.None, fetcher, 'chat', {}, 'default', 'ask', {
+			onThinking: chunk => thinking += chunk,
+			onUsage: next => usage = next,
+		});
+		assert.deepStrictEqual({ text, thinking, usage }, {
+			text: 'Visible answer',
+			thinking: 'First thought. Hidden tag',
+			usage: { input: 10, output: 20, reasoning: 7, total: 30 },
+		});
+
+		let tagText = '';
+		let tagThink = '';
+		const parser = createThinkTagParser(chunk => tagText += chunk, chunk => tagThink += chunk);
+		for (const ch of '<thinking>plan</thinking>result') { parser.push(ch); }
+		parser.flush();
+		assert.deepStrictEqual({ tagText, tagThink }, { tagText: 'result', tagThink: 'plan' });
 	});
 });

@@ -22,8 +22,52 @@ suite('AI Chat sessions', () => {
 		assert.deepStrictEqual(getAIChatCodeBlocks('Example\n```ts\nconst text = "سلام";\n```\n\n```ide-tool\n{"tool":"read_file","path":"a.ts"}\n```\n\n```js\npartial'), [{ language: 'ts', code: 'const text = "سلام";' }]);
 	});
 
+	test('migrates legacy detail choices and preserves model reasoning variants', () => {
+		const sessions = restoreAIChatSessions(JSON.stringify([
+			{ id: 'chosen', title: 'Agent', updated: 1, mode: 'agent', approval: 'full', effort: 'thorough', messages: [] },
+			{ id: 'variant', title: 'Custom variant', updated: 2, effort: 'deep', messages: [] },
+			{ id: 'invalid', title: 'Chat', updated: 3, approval: 'invalid', effort: {}, messages: [] },
+		]));
+		assert.deepStrictEqual(sessions.map(({ mode, approval, effort }) => ({ mode, approval, effort })), [
+			{ mode: 'agent', approval: 'full', effort: 'high' },
+			{ mode: 'chat', approval: 'ask', effort: 'deep' },
+			{ mode: 'chat', approval: 'ask', effort: 'default' },
+		]);
+	});
+
 	test('limits recovered sessions, messages, and context', () => {
 		const sessions = restoreAIChatSessions(JSON.stringify(Array.from({ length: 35 }, (_, index) => ({ id: String(index), title: 'x'.repeat(140), updated: index, mode: 'agent', messages: Array.from({ length: 110 }, () => ({ role: 'user', content: 'a' })), attachments: Array.from({ length: 12 }, () => ({ uri: 'file:///a', label: 'a', content: 'a' })) }))));
 		assert.deepStrictEqual([sessions.length, sessions[0].title.length, sessions[0].messages.length, sessions[0].attachments.length], [30, 120, 100, 8]);
+	});
+
+	test('restores persisted thinking, durations, steps, usage, and new file proposals', () => {
+		const [session] = restoreAIChatSessions(JSON.stringify([{
+			id: 'agent-session', title: 'Build', created: 4, updated: 5, mode: 'agent',
+			proposals: [{ resource: 'file:///workspace/new.ts', original: '', modified: 'export {};', isNewFile: true, state: 'pending' }],
+			messages: [{
+				role: 'assistant', content: 'Done', mode: 'agent', timestamp: 9, thinking: 'Checked files', thinkingMs: 1200, durationMs: 2400,
+				steps: [{ id: 's1', tool: 'write_file', path: 'new.ts', state: 'done', durationMs: 15, detail: 'Applied to workspace' }],
+				usage: { input: 50, output: 30, reasoning: 12, cacheRead: 40, cacheWrite: 6, total: 138 },
+			}],
+		}]));
+		assert.deepStrictEqual({
+			created: session.created,
+			timestamp: session.messages[0].timestamp,
+			thinking: session.messages[0].thinking,
+			thinkingMs: session.messages[0].thinkingMs,
+			durationMs: session.messages[0].durationMs,
+			stepTool: session.messages[0].steps?.[0].tool,
+			usage: session.messages[0].usage,
+			isNewFile: session.proposals?.[0].isNewFile,
+		}, {
+			created: 4,
+			timestamp: 9,
+			thinking: 'Checked files',
+			thinkingMs: 1200,
+			durationMs: 2400,
+			stepTool: 'write_file',
+			usage: { input: 50, output: 30, reasoning: 12, cacheRead: 40, cacheWrite: 6, total: 138 },
+			isNewFile: true,
+		});
 	});
 });

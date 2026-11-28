@@ -34,22 +34,25 @@ export function createModelProxy(origin, fetcher = fetch) {
 			}
 			let payload;
 			let target;
+			let method;
 			try {
 				payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
 				target = new URL(payload.url);
-				if (typeof payload.body !== 'string' || !payload.headers || typeof payload.headers !== 'object' || Array.isArray(payload.headers)) { throw new Error(); }
-				JSON.parse(payload.body);
+				method = payload.method || 'POST';
+				if (!['GET', 'POST'].includes(method) || !payload.headers || typeof payload.headers !== 'object' || Array.isArray(payload.headers)) { throw new Error(); }
+				if (method === 'POST') { if (typeof payload.body !== 'string') { throw new Error(); } JSON.parse(payload.body); }
+				else if (payload.body !== undefined) { throw new Error(); }
 				const local = ['localhost', '127.0.0.1', '[::1]'].includes(target.hostname) || target.hostname.endsWith('.localhost');
 				if ((target.protocol !== 'https:' && !(local && target.protocol === 'http:')) || target.username || target.password || target.hash) { throw new Error(); }
 				if (![...target.searchParams.keys()].every(key => key === 'api-version' || key === 'alt')) { throw new Error(); }
-				if (!/(\/chat\/completions|\/responses|\/messages|\/api\/chat|:generateContent|:streamGenerateContent)$/.test(target.pathname)) { throw new Error(); }
+				if (method === 'GET' ? !local || !/(\/v1\/models|\/api\/tags)$/.test(target.pathname) : !/(\/chat\/completions|\/responses|\/messages|\/api\/chat|:generateContent|:streamGenerateContent)$/.test(target.pathname)) { throw new Error(); }
 			} catch { reply(400, 'Invalid model endpoint or request. Use HTTPS, or HTTP localhost, with credentials in headers.'); return; }
 			const headers = { 'content-type': 'application/json' };
 			for (const [name, value] of Object.entries(payload.headers)) {
 				if (!allowedHeaders.has(name.toLowerCase()) || typeof value !== 'string' || /[\r\n]/.test(value)) { reply(400, 'Unsupported model request header.'); return; }
 				headers[name.toLowerCase()] = value;
 			}
-			const upstream = await fetcher(target, { method: 'POST', headers, body: payload.body, redirect: 'error', credentials: 'omit', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]) });
+			const upstream = await fetcher(target, { method, headers, body: payload.body, redirect: 'error', credentials: 'omit', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]) });
 			response.writeHead(upstream.status, {
 				'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
 				'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no',

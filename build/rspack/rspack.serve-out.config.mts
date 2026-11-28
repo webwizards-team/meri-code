@@ -8,6 +8,7 @@ import fs from 'fs';
 import net from 'net';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { createAIApplicationBridge } from '../graphite/aiApplicationBridge.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../..');
@@ -162,6 +163,14 @@ export default {
 		hot: true,
 		liveReload: true,
 		compress: false,
+		setupMiddlewares(middlewares) {
+			const bridge = createAIApplicationBridge(`http://localhost:${port}`);
+			middlewares.unshift({ name: 'graphite-connected-apps', middleware: (request, response, next) => {
+				if (request.url?.startsWith('/ai-chat/apps/')) { void bridge(request, response); }
+				else { next(); }
+			} });
+			return middlewares;
+		},
 		headers: {
 			'Access-Control-Allow-Origin': '*',
 		},

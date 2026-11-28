@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { VSBuffer } from '../../../../../base/common/buffer.js';
 import { CancellationToken } from '../../../../../base/common/cancellation.js';
 import { mock } from '../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
@@ -74,5 +75,79 @@ suite('AI Chat workspace tools', () => {
 		instantiation.stub(IWorkspaceTrustManagementService, 'isWorkspaceTrusted', () => false);
 		await assert.rejects(tools.execute(request('read_file', 'main.ts'), reads, CancellationToken.None), /Trust this workspace/);
 		assert.strictEqual(counts().edits, 0);
+	});
+
+	test('attaches a bounded folder listing without reading the contents of its files', async () => {
+		const { tools, instantiation, counts } = setupTools();
+		instantiation.stub(IFileService, {}, 'resolve', async () => ({
+			isDirectory: true,
+			children: Array.from({ length: 101 }, (_, index) => ({ name: `entry-${index}`, isDirectory: index === 0 })),
+		}));
+		const attachment = await tools.attachment(URI.parse('file:///workspace/src'));
+		assert.deepStrictEqual({ label: attachment.label, first: attachment.content.includes('entry-0/'), omitted: !attachment.content.includes('entry-100'), truncated: attachment.content.includes('100 entries'), reads: counts().reads }, {
+			label: 'src/', first: true, omitted: true, truncated: true, reads: 0,
+		});
+	});
+
+	test('refuses large attachments before opening a text model', async () => {
+		const { tools, instantiation, counts } = setupTools();
+		instantiation.stub(IFileService, {}, 'resolve', async () => ({ isDirectory: false, size: 1_000_001 }));
+		await assert.rejects(tools.attachment(URI.parse('file:///workspace/large.txt')), /too large/);
+		assert.strictEqual(counts().reads, 0);
+	});
+
+	test('creates new files with write_file and applies CRLF-tolerant edits', async () => {
+		const { tools, instantiation } = setupTools();
+		const written: { uri: string; content: string }[] = [];
+		instantiation.stub(IFileService, {}, 'stat', async (resource: URI) => {
+			if (resource.path.endsWith('landing.html')) { throw new Error('ENOENT'); }
+			return { size: 16 };
+		});
+		instantiation.stub(IFileService, {}, 'writeFile', async (resource: URI, content: VSBuffer) => {
+			written.push({ uri: resource.toString(), content: content.toString() });
+			return {} as never;
+		});
+		const created = await tools.execute(request('write_file', 'src/landing.html', { content: '<h1>Graphite</h1>' }), new Map(), CancellationToken.None);
+		assert.strictEqual(created?.proposal?.isNewFile, true);
+		await tools.accept(created!.proposal!);
+		assert.deepStrictEqual({ state: created!.proposal!.state, written }, {
+			state: 'accepted',
+			written: [{ uri: 'file:///workspace/src/landing.html', content: '<h1>Graphite</h1>' }],
+		});
+
+		const crlfModel = store.add(createTextModel('const a = 1;\r\nconst b = 2;'));
+		instantiation.stub(ITextModelService, {}, 'createModelReference', async () => ({
+			object: { textEditorModel: crlfModel, isReadonly: () => false } as never,
+			dispose: () => { },
+		}));
+		const reads = new Map<string, string>();
+		await tools.execute(request('read_file', 'crlf.ts'), reads, CancellationToken.None);
+		const edited = await tools.execute(request('propose_edit', 'crlf.ts', { original: 'const a = 1;\nconst b = 2;', modified: 'const a = 10;\nconst b = 2;' }), reads, CancellationToken.None);
+		assert.strictEqual(edited?.proposal?.modified, 'const a = 10;\r\nconst b = 2;');
+	});
+
+	test('lists workspace root recursively and searches workspace text', async () => {
+		const { tools, instantiation } = setupTools();
+		instantiation.stub(IFileService, {}, 'resolve', async (resource: URI) => {
+			if (resource.path === '/workspace') {
+				return {
+					isDirectory: true, resource,
+					children: [
+						{ name: 'src', isDirectory: true, resource: URI.parse('file:///workspace/src') },
+						{ name: 'node_modules', isDirectory: true, resource: URI.parse('file:///workspace/node_modules') },
+					],
+				};
+			}
+			return {
+				isDirectory: true, resource,
+				children: [{ name: 'app.ts', isDirectory: false, size: 30, resource: URI.parse('file:///workspace/src/app.ts') }],
+			};
+		});
+		instantiation.stub(IFileService, {}, 'readFile', async () => ({ value: VSBuffer.fromString('export const landingTitle = "Graphite";') }));
+		const list = await tools.execute(request('list_files', '.', { recursive: true }), new Map(), CancellationToken.None);
+		const search = await tools.execute(request('search_text', '.', { query: 'landingTitle' }), new Map(), CancellationToken.None);
+		assert.deepStrictEqual({ hasApp: list?.text.includes('src/app.ts'), skippedModules: !list?.text.includes('node_modules'), search: search?.text }, {
+			hasApp: true, skippedModules: true, search: 'src/app.ts:1: export const landingTitle = "Graphite";',
+		});
 	});
 });

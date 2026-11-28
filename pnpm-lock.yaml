@@ -219,6 +219,9 @@ importers:
       '@microsoft/dev-tunnels-ssh-tcp':
         specifier: ^3.12.22
         version: 3.12.22
+      '@opencode/client':
+        specifier: 2.4.2
+        version: 2.4.2
       '@parcel/watcher':
         specifier: ^2.5.6
         version: 2.5.6
@@ -4376,6 +4379,23 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@opencode/client@2.4.2':
+    resolution: {integrity: sha512-Wnb/wMl3HzPHu7WR4DYc4TkziFDdB6xUpNoLGGz7SMUIbBWPYhV2wPRenR7UEeMdlHlKgaYcxixTH80H+5YP2g==}
+    peerDependencies:
+      effect: 4.1.0
+      solid-js: '>=1.9.0'
+    peerDependenciesMeta:
+      effect:
+        optional: true
+      solid-js:
+        optional: true
+
+  '@opencode/protocol@2.4.2':
+    resolution: {integrity: sha512-w87Ym2Xd449fngSXNNbWE5d5mWl5sxeK8I/yp0TVb0rpQM1+jriwKh6g2Akxrp1Xzdwrz84gfms+ZEtM30R00g==}
+
+  '@opencode/schema@2.4.2':
+    resolution: {integrity: sha512-/qAbNPjIO4uOvaBB9UcxUZUGXtdp8OeR65gUi8HrVrxSJMxocMg7Yky7U2iiZzGiE9mE4NsQQK9F8cN/2vjkoA==}
+
   '@opentelemetry/api-logs@0.211.0':
     resolution: {integrity: sha512-swFdZq8MCdmdR22jTVGQDhwqDzcI4M10nhjXkLr1EsIzXgZBqm4ZlmmcWsg3TSNf+3mzgOiqveXmBLZuDi2Lgg==}
     engines: {node: '>=8.0.0'}
@@ -7466,6 +7486,9 @@ packages:
 
   ee-first@1.1.1:
     resolution: {integrity: sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow==}
+
+  effect@4.1.0:
+    resolution: {integrity: sha512-lGx2MJJyrXA8RZb2UpQ/0Nkb5Utaimby7oD92+18noBxLPE85IFOvptdzau8dvcxAOwfwHo9iqapbKeFzqQM/Q==}
 
   electron-to-chromium@1.5.426:
     resolution: {integrity: sha512-2Gcq6inCQs/AqfHP3f5ftCzk+pqeW2VlA1LgmPqEj2hfBO8HiZRspNYkD4HzFBe4u6lGqca4BspFr6Ix4Q400g==}
@@ -15024,6 +15047,21 @@ snapshots:
   '@openai/codex@0.163.0-win32-x64':
     optional: true
 
+  '@opencode/client@2.4.2':
+    dependencies:
+      '@opencode/protocol': 2.4.2
+      '@opencode/schema': 2.4.2
+
+  '@opencode/protocol@2.4.2':
+    dependencies:
+      '@opencode/schema': 2.4.2
+      effect: 4.1.0
+
+  '@opencode/schema@2.4.2':
+    dependencies:
+      '@standard-schema/spec': 1.1.0
+      effect: 4.1.0
+
   '@opentelemetry/api-logs@0.211.0':
     dependencies:
       '@opentelemetry/api': 1.9.0
@@ -18227,6 +18265,8 @@ snapshots:
       sigmund: 1.0.1
 
   ee-first@1.1.1: {}
+
+  effect@4.1.0: {}
 
   electron-to-chromium@1.5.426: {}
 

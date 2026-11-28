@@ -70,6 +70,7 @@ minimumReleaseAgeExclude:
   - '@github/copilot*'
   - '@microsoft/copilot-sdk*'
   - '@openai/codex*'
+  - '@opencode/*'
   - '@playwright/*'
   - '@typescript/*'
   - '@vscode/*'

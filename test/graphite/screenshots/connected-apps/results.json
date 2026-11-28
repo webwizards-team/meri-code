@@ -1,0 +1,11 @@
+{
+  "checks": [
+    "connect OpenCode and select a model from its catalog",
+    "model-provided levels, custom variant, menu keyboard access, and selection",
+    "route generation through OpenCode with the selected provider and real variant",
+    "reload, refreshed app catalog, duplicate model IDs, and clearing unsupported variants",
+    "app settings, other supported apps, and actionable disconnected state"
+  ],
+  "errors": [],
+  "generationCount": 1
+}

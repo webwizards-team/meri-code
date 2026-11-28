@@ -6,6 +6,7 @@
 import { CancellationToken, CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
 import { listenStream } from '../../../../base/common/stream.js';
+import { aiApplicationsChannelName, IAIApplicationModel, IOpenCodeGeneration, IOpenCodeGenerationResult } from '../../../../platform/ai/common/aiApplications.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { ISharedProcessService } from '../../../../platform/ipc/electron-browser/services.js';
 import { requestStream, requestStreamChannelName } from '../../../../platform/request/common/requestStreamIpc.js';
@@ -16,6 +17,18 @@ import { IAIChatTransportService } from '../common/aiChatTransport.js';
 export class NativeAIChatTransportService extends BrowserAIChatTransportService {
 	constructor(@ISharedProcessService private readonly sharedProcessService: ISharedProcessService) { super(); }
 
+	override getOpenCodeModels(directory: string | undefined, token: CancellationToken): Promise<readonly IAIApplicationModel[]> {
+		return this.sharedProcessService.getChannel(aiApplicationsChannelName).call('opencode.models', { directory }, token);
+	}
+
+	override generateOpenCode(input: IOpenCodeGeneration, token: CancellationToken): Promise<string> {
+		return this.sharedProcessService.getChannel(aiApplicationsChannelName).call('opencode.generate', input, token);
+	}
+
+	override generateOpenCodeDetailed(input: IOpenCodeGeneration, token: CancellationToken): Promise<IOpenCodeGenerationResult> {
+		return this.sharedProcessService.getChannel(aiApplicationsChannelName).call('opencode.generateDetailed', input, token);
+	}
+
 	protected override async directRequest(url: string, init: RequestInit): Promise<Response> {
 		const lifetime = new DisposableStore();
 		try {
@@ -23,7 +36,7 @@ export class NativeAIChatTransportService extends BrowserAIChatTransportService 
 			const source = new CancellationTokenSource(token);
 			lifetime.add(toDisposable(() => source.dispose(true)));
 			const context = await requestStream(this.sharedProcessService.getChannel(requestStreamChannelName), {
-				url, type: 'POST', data: String(init.body), headers: Object.fromEntries(new Headers(init.headers).entries()), timeout: 120_000,
+				url, type: init.method || 'POST', data: init.body === undefined ? undefined : String(init.body), headers: Object.fromEntries(new Headers(init.headers).entries()), timeout: 120_000,
 				followRedirects: 0, logUrl: false, callSite: 'NO_FETCH_TELEMETRY',
 			}, source.token);
 			lifetime.add(toDisposable(() => context.stream.destroy()));

@@ -11,6 +11,8 @@ Graphite is a project-focused interface on the Code OSS workbench. A horizontal 
 - Bundled Inter, Vazirmatn, and JetBrains Mono with their licenses. The interface font takes precedence over platform defaults; explicit editor font settings continue to take precedence over the default.
 - One primary AI Chat surface. Set `aiChat.primaryAssistant` to `false` to also expose the original Chat view. `Ctrl+Alt+I` opens the primary assistant on Windows/Linux.
 - Saved model connections, native searchable model selection, a cancellable connection test, and endpoint-scoped secret storage for API keys.
+- Connected apps: detect a running OpenCode V2 service and use its project-specific provider/model catalog and reasoning variants without copying provider credentials. Ollama and LM Studio can also supply their local model catalogs.
+- Model reasoning levels replace response-detail presets. OpenCode supplies the exact variants for each model, including custom IDs. Direct API connections can declare their documented levels under Advanced connection settings; the selected level is sent as a provider reasoning parameter.
 - Workspace-local conversations, search, rename, delete, drafts, attached context, response model labels, and restoration of assistant visibility and width.
 - Multiple context chips, current file/selection attachment, workspace-file search with `@`, an expanding input, and sent-prompt recall with `Alt+Up`/`Alt+Down`.
 - Streamed Markdown, bidirectional prose, isolated left-to-right code, syntax highlighting, copy/open/compare actions, request cancellation, preserved failed prompts, and retry.
@@ -36,6 +38,8 @@ With the preview server running:
 
 ```powershell
 node test/graphite/smoke.mjs
+node test/graphite/apps.smoke.mjs
+node --test test/graphite/applicationBridge.test.mjs test/graphite/modelProxy.test.mjs
 ```
 
 The smoke test launches the installed Chrome, starts an isolated local fake model provider, and exercises project navigation, Home and its recent files, native tools, startup/restoration/splitting, connection setup, attachments, Persian responses, code actions, persistence, errors/retry, streaming cancellation, Agent tools, diff review, apply/undo, light/dark/high-contrast themes, keyboard navigation, compact density, reduced motion, and both initial and resized narrow windows. It does not call a paid model. Set `GRAPHITE_BROWSER=msedge` to use Edge instead. Screenshots and a compact result record are saved under `test/graphite/screenshots/`; set `GRAPHITE_ARTIFACTS_DIR` to save a separate run without overwriting those artifacts.
@@ -48,6 +52,12 @@ corepack pnpm run test-node --run src/vs/workbench/contrib/aiChat/test/common/ai
 ```
 
 ## Ownership and configuration
+
+Open **Model Settings → Detect OpenCode**, then select an available model. Keep OpenCode V2 running and configure providers there. Graphite discovers its authenticated local service using the official `@opencode/client/service` API; neither provider keys nor the service password are returned to the renderer. The local web preview has a same-origin bridge; a separately hosted web app needs its host to provide that bridge. Native desktop connections use the shared-process channel. Model catalogs are scoped to the open local workspace; virtual preview workspaces use the preview server's working directory. The model menu refreshes the connected app's catalog when opened.
+
+OpenCode text generation currently returns one completed response, rather than token streaming. Graphite sends the conversation through a temporary OpenCode session at the chosen project and model/variant, calls the transient text-generation API, then removes that temporary session. OpenCode tools are denied; Graphite continues to own workspace actions and their existing approval controls. Other apps need a supported local API or their own adapter; installation alone does not make a closed application callable.
+
+The connected-app changes were checked with TypeScript, targeted linting, protocol/service tests, browser interaction tests, and one short request through the installed OpenCode V2 service. Native Electron window behavior was not exercised. The full layer check reaches existing missing `electron` / `original-fs` type declarations in the Electron main configuration; the main client type check passes.
 
 | Area | Owner |
 | --- | --- |

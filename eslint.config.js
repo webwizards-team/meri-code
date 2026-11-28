@@ -1511,6 +1511,7 @@ export default [
 					'when': 'hasNode',
 					'allow': [
 						'@microsoft/copilot-sdk',
+						'@opencode/client/service',
 						'zod',
 						'@microsoft/dev-tunnels-contracts',
 						'@microsoft/dev-tunnels-management',

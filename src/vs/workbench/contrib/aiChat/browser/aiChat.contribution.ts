@@ -100,6 +100,18 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			type: 'string', default: 'auto', enum: ['auto', 'direct', 'proxy'], scope: ConfigurationScope.APPLICATION,
 			description: localize('aiChat.transportSetting', "Connection method. Automatic uses a configured trusted proxy, otherwise native desktop networking or direct browser requests."),
 		},
+		'aiChat.application': {
+			type: 'string', default: '', enum: ['', 'opencode', 'ollama', 'lmstudio'], scope: ConfigurationScope.APPLICATION,
+			description: localize('aiChat.applicationSetting', "Connected app that supplies the selected model. OpenCode keeps its own provider settings and credentials."),
+		},
+		'aiChat.providerID': {
+			type: 'string', default: '', scope: ConfigurationScope.APPLICATION,
+			description: localize('aiChat.providerIDSetting', "Provider ID from the connected app's model catalog."),
+		},
+		'aiChat.reasoningLevels': {
+			type: 'array', default: [], items: { type: 'string', pattern: '^[\\w.-]{1,80}$' }, uniqueItems: true, scope: ConfigurationScope.APPLICATION,
+			description: localize('aiChat.reasoningLevelsSetting', "Reasoning levels supported by this model. OpenCode supplies them automatically. For a direct API connection, enter only levels documented by your provider."),
+		},
 		'aiChat.proxyUrl': {
 			type: 'string', default: '', scope: ConfigurationScope.APPLICATION,
 			description: localize('aiChat.proxyUrlSetting', "Trusted model proxy endpoint. It receives POST JSON {url, headers, body} and returns the provider's response and content type, preserving streaming and HTTP status. The proxy receives your API key and messages."),
@@ -109,6 +121,8 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			description: localize('aiChat.connections', "Saved model connections. API keys are stored separately in secret storage."),
 			items: { type: 'object', required: ['endpoint', 'model'], additionalProperties: false, properties: {
 				endpoint: { type: 'string' }, model: { type: 'string' }, label: { type: 'string' },
+				application: { type: 'string', enum: ['opencode', 'ollama', 'lmstudio'] }, providerID: { type: 'string' },
+				reasoningLevels: { type: 'array', items: { type: 'string', pattern: '^[\\w.-]{1,80}$' }, uniqueItems: true },
 				apiFormat: { type: 'string', enum: ['auto', 'openai', 'responses', 'anthropic', 'gemini', 'ollama', 'azure'] },
 				authentication: { type: 'string', enum: ['auto', 'bearer', 'api-key', 'x-api-key', 'x-goog-api-key', 'none'] },
 				stream: { type: 'boolean' }, apiVersion: { type: 'string' }, maxTokens: { type: 'integer', minimum: 1 },
