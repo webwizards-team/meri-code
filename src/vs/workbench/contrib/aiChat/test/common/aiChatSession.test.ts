@@ -5,6 +5,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { DEFAULT_AI_CHAT_AGENT, restoreAIChatAgents } from '../../common/aiChatAgents.js';
 import { getAIChatCodeBlocks, restoreAIChatSessions } from '../../common/aiChatSession.js';
 
 suite('AI Chat sessions', () => {
@@ -68,6 +69,28 @@ suite('AI Chat sessions', () => {
 			stepTool: 'write_file',
 			usage: { input: 50, output: 30, reasoning: 12, cacheRead: 40, cacheWrite: 6, total: 138 },
 			isNewFile: true,
+		});
+	});
+
+	test('restores built-in Meri defaults and validates custom agent profiles', () => {
+		const fallback = restoreAIChatAgents('{bad-json');
+		assert.deepStrictEqual(fallback, [DEFAULT_AI_CHAT_AGENT]);
+
+		const agents = restoreAIChatAgents(JSON.stringify([
+			{ id: 'meri', name: 'Meri', shape: 'curly16', color: 'cyan', glasses: 'round', finish: 'matte', instructions: 'Base prompt' },
+			{ id: 'custom-1', name: 'Coder', shape: 'curly14', color: 'blue', glasses: 'pantos', finish: 'glossy', instructions: 'Write clean code' },
+			{ id: 'bad agent!', name: 'Should drop' },
+			{ id: 'custom-2', name: '', shape: 'unknown-shape', color: 'unknown-color', glasses: 'invalid', finish: 'invalid' },
+		]));
+		assert.strictEqual(agents.length, 3);
+		assert.deepStrictEqual(agents[0], {
+			id: 'meri', name: 'Meri', shape: 'curly16', color: 'cyan', glasses: 'round', finish: 'matte', instructions: 'Base prompt', builtIn: true,
+		});
+		assert.deepStrictEqual(agents[1], {
+			id: 'custom-1', name: 'Coder', shape: 'curly14', color: 'blue', glasses: 'pantos', finish: 'glossy', instructions: 'Write clean code',
+		});
+		assert.deepStrictEqual(agents[2], {
+			id: 'custom-2', name: 'Agent', shape: 'circle', color: 'cyan', glasses: 'none', finish: 'glossy', instructions: '',
 		});
 	});
 });

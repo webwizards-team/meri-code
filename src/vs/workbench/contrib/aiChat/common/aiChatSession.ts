@@ -32,6 +32,7 @@ export interface IAIChatTurn extends IAIChatMessage {
 	readonly displayContent?: string;
 	readonly model?: string;
 	readonly mode?: AIChatMode;
+	readonly agentId?: string;
 	readonly timestamp?: number;
 	readonly incomplete?: boolean;
 	readonly attachments?: readonly IAIChatAttachment[];
@@ -50,6 +51,7 @@ export interface IAIChatSession {
 	mode: AIChatMode;
 	approval?: AIChatApprovalMode;
 	effort?: AIChatEffort;
+	agentId?: string;
 	model: string;
 	draft: string;
 	attachments: IAIChatAttachment[];
@@ -80,6 +82,7 @@ export function restoreAIChatSessions(raw: string | undefined): IAIChatSession[]
 			mode: session.mode === 'plan' || session.mode === 'agent' ? session.mode : 'chat',
 			approval: session.approval === 'approve' || session.approval === 'full' ? session.approval : 'ask',
 			effort: session.effort === 'quick' ? 'low' : session.effort === 'thorough' ? 'high' : session.effort === 'balanced' ? 'default' : typeof session.effort === 'string' && /^[\w.-]{1,80}$/.test(session.effort) ? session.effort : 'default',
+			agentId: typeof session.agentId === 'string' && /^[\w-]{1,64}$/.test(session.agentId) ? session.agentId : undefined,
 			model: typeof session.model === 'string' ? session.model : '',
 			draft: typeof session.draft === 'string' ? session.draft.slice(0, 100_000) : '',
 			attachments: validAttachments(session.attachments),
@@ -90,6 +93,7 @@ export function restoreAIChatSessions(raw: string | undefined): IAIChatSession[]
 				displayContent: typeof message.displayContent === 'string' ? message.displayContent.slice(0, 100_000) : undefined,
 				model: typeof message.model === 'string' ? message.model : undefined,
 				mode: message.mode === 'agent' || message.mode === 'plan' ? message.mode : 'chat',
+				agentId: typeof message.agentId === 'string' && /^[\w-]{1,64}$/.test(message.agentId) ? message.agentId : undefined,
 				timestamp: typeof message.timestamp === 'number' && Number.isFinite(message.timestamp) ? message.timestamp : undefined,
 				incomplete: message.incomplete === true,
 				attachments: validAttachments(message.attachments),

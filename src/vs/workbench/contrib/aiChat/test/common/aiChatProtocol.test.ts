@@ -274,4 +274,22 @@ suite('AI Chat protocol', () => {
 		parser.flush();
 		assert.deepStrictEqual({ tagText, tagThink }, { tagText: 'result', tagThink: 'plan' });
 	});
+
+	test('includes optional custom agent instructions in the system prompt only', async () => {
+		let sentMessages: { role: string; content: string }[] = [];
+		const fetcher: typeof fetch = async (_url, init) => {
+			sentMessages = (JSON.parse(String(init?.body)) as { messages: { role: string; content: string }[] }).messages;
+			return new Response('{"choices":[{"message":{"content":"OK"}}]}', { headers: { 'Content-Type': 'application/json' } });
+		};
+		await requestAIChat('https://example.com/v1', 'model', undefined, [{ role: 'user', content: 'Review this' }], () => { }, CancellationToken.None, fetcher, 'chat', {}, 'default', 'ask', undefined, 'Respond like Meri with strict security checks.');
+		assert.deepStrictEqual({
+			role: sentMessages[0].role,
+			hasCustom: sentMessages[0].content.includes('Respond like Meri with strict security checks.'),
+			userMessages: sentMessages.slice(1),
+		}, {
+			role: 'system',
+			hasCustom: true,
+			userMessages: [{ role: 'user', content: 'Review this' }],
+		});
+	});
 });

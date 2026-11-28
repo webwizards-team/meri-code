@@ -216,4 +216,53 @@ suite('AI Chat service', () => {
 		await service.discoverApplication('opencode', '/project', CancellationToken.None);
 		assert.deepStrictEqual({ levels: service.reasoningLevels, effort: service.reasoningEffort }, { levels: ['default', 'low'], effort: 'default' });
 	});
+
+	test('starts with built-in Meri, persists custom agents in IDE storage, and injects their instructions', async () => {
+		let directSystem = '';
+		let openCodePrompt = '';
+		instantiation.stub(IAIChatTransportService, {
+			request: async (_url, init) => {
+				directSystem = (JSON.parse(String(init.body)) as { messages: { content: string }[] }).messages[0].content;
+				return new Response('{"choices":[{"message":{"content":"OK"}}]}', { headers: { 'Content-Type': 'application/json' } });
+			},
+			getOpenCodeModels: async () => [{ id: 'coder', providerID: 'custom', name: 'Coder', variants: [] }],
+			generateOpenCode: async input => {
+				openCodePrompt = input.prompt;
+				return 'OpenCode OK';
+			},
+		});
+
+		const first = store.add(instantiation.createInstance(AIChatService));
+		assert.strictEqual(first.activeAgent.name, 'Meri');
+		assert.strictEqual(first.activeAgent.shape, 'curly16');
+		assert.strictEqual(first.activeAgent.glasses, 'round');
+
+		const created = first.createAgent({
+			name: 'Reviewer',
+			shape: 'hexagon',
+			color: 'coral',
+			glasses: 'pantos',
+			finish: 'glossy',
+			instructions: 'Prioritize security regressions and edge cases.',
+		});
+		const restored = store.add(instantiation.createInstance(AIChatService));
+		assert.strictEqual(restored.agents.length, 2);
+		assert.strictEqual(restored.activeAgent.id, created.id);
+		assert.strictEqual(restored.activeAgent.name, 'Reviewer');
+		assert.strictEqual(restored.activeAgent.shape, 'hexagon');
+
+		await restored.send([{ role: 'user', content: 'Check auth.ts' }], () => { }, CancellationToken.None);
+		assert.ok(directSystem.includes('Prioritize security regressions and edge cases.'));
+
+		const [openCodeConn] = await restored.discoverApplication('opencode', '/project', CancellationToken.None);
+		await restored.selectConnection(openCodeConn);
+		await restored.send([{ role: 'user', content: 'Check auth.ts' }], () => { }, CancellationToken.None);
+		assert.ok(openCodePrompt.includes('Prioritize security regressions and edge cases.'));
+
+		restored.deleteAgent('meri');
+		assert.ok(restored.agents.some(agent => agent.id === 'meri'));
+		restored.deleteAgent(created.id);
+		assert.deepStrictEqual(restored.agents.map(agent => agent.id), ['meri']);
+		assert.strictEqual(restored.activeAgent.id, 'meri');
+	});
 });

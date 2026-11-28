@@ -15,6 +15,7 @@ import { ISecretStorageService } from '../../../../platform/secrets/common/secre
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { createThinkTagParser, getAIChatApplicationPrompt, getAIChatUrl, IAIChatMessage, IAIChatProviderOptions, IAIChatUsage, requestAIChat } from '../common/aiChatProtocol.js';
 import { IAIChatTransportOptions, IAIChatTransportService } from '../common/aiChatTransport.js';
+import { DEFAULT_AI_CHAT_AGENT, DEFAULT_AI_CHAT_AGENT_ID, IAIChatAgentProfile, MAX_AI_CHAT_AGENT_INSTRUCTIONS, MAX_AI_CHAT_AGENTS, restoreAIChatAgents, validAIChatMascotColor, validAIChatMascotFinish, validAIChatMascotGlasses, validAIChatMascotShape } from '../common/aiChatAgents.js';
 import { AIChatApprovalMode, AIChatEffort, AIChatMode, AIChatStepState, IAIChatSession, restoreAIChatSessions } from '../common/aiChatSession.js';
 import { AIChatTools, getAIChatToolCall, IAIChatProposal, IAIChatToolCall } from './aiChatTools.js';
 
@@ -44,6 +45,8 @@ export interface IAIChatSendOptions {
 	readonly approval?: AIChatApprovalMode;
 	readonly effort?: AIChatEffort;
 	readonly directory?: string;
+	readonly agentId?: string;
+	readonly instructions?: string;
 	readonly approveTool?: (tool: string, path: string, stepId: string) => Promise<boolean>;
 	readonly onThinking?: (text: string) => void;
 	readonly onThinkingDone?: (durationMs: number) => void;
@@ -60,8 +63,16 @@ export interface IAIChatService {
 	readonly contextLimit: number | undefined;
 	readonly sessions: readonly IAIChatSession[];
 	readonly onDidChangeSessions: import('../../../../base/common/event.js').Event<void>;
+	readonly agents: readonly IAIChatAgentProfile[];
+	readonly activeAgent: IAIChatAgentProfile;
+	readonly onDidChangeAgents: import('../../../../base/common/event.js').Event<void>;
 	readonly activeSession: IAIChatSession;
 	readonly tools: AIChatTools;
+	resolveAgent(id?: string): IAIChatAgentProfile;
+	selectAgent(id: string): void;
+	createAgent(profile?: Partial<Omit<IAIChatAgentProfile, 'id' | 'builtIn'>>): IAIChatAgentProfile;
+	updateAgent(id: string, patch: Partial<Omit<IAIChatAgentProfile, 'id' | 'builtIn'>>): void;
+	deleteAgent(id: string): void;
 	createSession(): IAIChatSession;
 	selectSession(id: string): void;
 	deleteSession(id: string): void;
@@ -82,7 +93,11 @@ export class AIChatService extends Disposable implements IAIChatService {
 	declare readonly _serviceBrand: undefined;
 	private readonly changed = this._register(new Emitter<void>());
 	readonly onDidChangeSessions = this.changed.event;
+	private readonly agentsChanged = this._register(new Emitter<void>());
+	readonly onDidChangeAgents = this.agentsChanged.event;
 	private readonly history: IAIChatSession[];
+	private agentRoster: IAIChatAgentProfile[];
+	private defaultAgentId: string;
 	private current: IAIChatSession;
 	private readonly applicationModels = new Map<string, readonly IAIChatConnection[]>();
 	readonly tools: AIChatTools;
@@ -96,6 +111,9 @@ export class AIChatService extends Disposable implements IAIChatService {
 	) {
 		super();
 		this.tools = instantiationService.createInstance(AIChatTools);
+		this.agentRoster = restoreAIChatAgents(storageService.get('aiChat.agents', StorageScope.PROFILE));
+		const savedAgentId = storageService.get('aiChat.activeAgent', StorageScope.PROFILE);
+		this.defaultAgentId = savedAgentId && this.agentRoster.some(agent => agent.id === savedAgentId) ? savedAgentId : DEFAULT_AI_CHAT_AGENT_ID;
 		this.history = restoreAIChatSessions(storageService.get('aiChat.sessions', StorageScope.WORKSPACE));
 		this.current = this.history.find(session => session.id === storageService.get('aiChat.activeSession', StorageScope.WORKSPACE)) || this.history[0] || this.createSession();
 		try {
@@ -107,6 +125,78 @@ export class AIChatService extends Disposable implements IAIChatService {
 
 	get sessions(): readonly IAIChatSession[] { return this.history; }
 	get activeSession(): IAIChatSession { return this.current; }
+	get agents(): readonly IAIChatAgentProfile[] { return this.agentRoster; }
+	get activeAgent(): IAIChatAgentProfile { return this.resolveAgent(this.current?.agentId ?? this.defaultAgentId); }
+
+	resolveAgent(id?: string): IAIChatAgentProfile {
+		if (id) {
+			const match = this.agentRoster.find(agent => agent.id === id);
+			if (match) { return match; }
+		}
+		return this.agentRoster.find(agent => agent.id === this.defaultAgentId) || this.agentRoster[0] || DEFAULT_AI_CHAT_AGENT;
+	}
+
+	selectAgent(id: string): void {
+		const agent = this.resolveAgent(id);
+		this.defaultAgentId = agent.id;
+		this.current.agentId = agent.id;
+		this.storageService.store('aiChat.activeAgent', agent.id, StorageScope.PROFILE, StorageTarget.USER);
+		this.saveSession();
+		this.agentsChanged.fire();
+		void this.storageService.flush();
+	}
+
+	createAgent(profile: Partial<Omit<IAIChatAgentProfile, 'id' | 'builtIn'>> = {}): IAIChatAgentProfile {
+		if (this.agentRoster.length >= MAX_AI_CHAT_AGENTS) {
+			throw new Error(localize('aiChat.tooManyAgents', "You can save up to {0} custom agents.", MAX_AI_CHAT_AGENTS));
+		}
+		const name = typeof profile.name === 'string' && profile.name.trim() ? profile.name.trim().slice(0, 32) : `Agent ${this.agentRoster.length}`;
+		const created: IAIChatAgentProfile = {
+			id: `agent-${generateUuid()}`,
+			name,
+			shape: validAIChatMascotShape(profile.shape, 'circle'),
+			color: validAIChatMascotColor(profile.color, 'cyan'),
+			glasses: validAIChatMascotGlasses(profile.glasses, 'none'),
+			finish: validAIChatMascotFinish(profile.finish, 'glossy'),
+			instructions: typeof profile.instructions === 'string' ? profile.instructions.slice(0, MAX_AI_CHAT_AGENT_INSTRUCTIONS) : '',
+		};
+		this.agentRoster.push(created);
+		this.defaultAgentId = created.id;
+		this.current.agentId = created.id;
+		this.persistAgents();
+		this.saveSession();
+		return created;
+	}
+
+	updateAgent(id: string, patch: Partial<Omit<IAIChatAgentProfile, 'id' | 'builtIn'>>): void {
+		const target = this.agentRoster.find(agent => agent.id === id);
+		if (!target) { return; }
+		if (typeof patch.name === 'string' && patch.name.trim()) { target.name = patch.name.trim().slice(0, 32); }
+		if (patch.shape !== undefined) { target.shape = validAIChatMascotShape(patch.shape, target.shape); }
+		if (patch.color !== undefined) { target.color = validAIChatMascotColor(patch.color, target.color); }
+		if (patch.glasses !== undefined) { target.glasses = validAIChatMascotGlasses(patch.glasses, target.glasses); }
+		if (patch.finish !== undefined) { target.finish = validAIChatMascotFinish(patch.finish, target.finish); }
+		if (typeof patch.instructions === 'string') { target.instructions = patch.instructions.slice(0, MAX_AI_CHAT_AGENT_INSTRUCTIONS); }
+		this.persistAgents();
+	}
+
+	deleteAgent(id: string): void {
+		if (id === DEFAULT_AI_CHAT_AGENT_ID) { return; }
+		const index = this.agentRoster.findIndex(agent => agent.id === id);
+		if (index < 0) { return; }
+		this.agentRoster.splice(index, 1);
+		if (this.defaultAgentId === id) { this.defaultAgentId = DEFAULT_AI_CHAT_AGENT_ID; }
+		if (this.current.agentId === id) { this.current.agentId = DEFAULT_AI_CHAT_AGENT_ID; }
+		this.persistAgents();
+		this.saveSession();
+	}
+
+	private persistAgents(): void {
+		this.storageService.store('aiChat.agents', JSON.stringify(this.agentRoster), StorageScope.PROFILE, StorageTarget.USER);
+		this.storageService.store('aiChat.activeAgent', this.defaultAgentId, StorageScope.PROFILE, StorageTarget.USER);
+		this.agentsChanged.fire();
+		void this.storageService.flush();
+	}
 	get connections(): readonly IAIChatConnection[] {
 		const connections = [...this.savedConnections];
 		for (const catalog of this.applicationModels.values()) {
@@ -135,7 +225,7 @@ export class AIChatService extends Disposable implements IAIChatService {
 
 	createSession(): IAIChatSession {
 		const now = Date.now();
-		this.current = { id: generateUuid(), title: localize('aiChat.untitled', "New conversation"), created: now, updated: now, mode: 'chat', approval: 'ask', effort: 'default', model: this.connection.model, draft: '', attachments: [], messages: [] };
+		this.current = { id: generateUuid(), title: localize('aiChat.untitled', "New conversation"), created: now, updated: now, mode: 'chat', approval: 'ask', effort: 'default', agentId: this.defaultAgentId || DEFAULT_AI_CHAT_AGENT_ID, model: this.connection.model, draft: '', attachments: [], messages: [] };
 		this.history.unshift(this.current);
 		this.history.splice(30);
 		this.saveSession();
@@ -290,6 +380,7 @@ export class AIChatService extends Disposable implements IAIChatService {
 		const connection = this.connection;
 		const approval = options.approval || 'ask';
 		const effort = options.effort || this.reasoningEffort;
+		const agentInstructions = options.instructions ?? this.resolveAgent(options.agentId ?? this.current?.agentId).instructions;
 		if (!this.reasoningLevels.includes(effort)) { throw new Error(localize('aiChat.unsupportedEffort', "This reasoning level is not available for the selected model. Choose a level from the model's menu.")); }
 		const { endpoint, model } = connection;
 		if (!model) {
@@ -318,7 +409,7 @@ export class AIChatService extends Disposable implements IAIChatService {
 			if (connection.application === 'opencode') {
 				const openCodeInput = {
 					directory: options.directory, model: { id: model, providerID: connection.providerID!, ...(effort !== 'default' ? { variant: effort } : {}) },
-					prompt: getAIChatApplicationPrompt(conversation, mode, approval),
+					prompt: getAIChatApplicationPrompt(conversation, mode, approval, agentInstructions),
 				};
 				const result = this.transportService.generateOpenCodeDetailed
 					? await this.transportService.generateOpenCodeDetailed(openCodeInput, token)
@@ -365,7 +456,7 @@ export class AIChatService extends Disposable implements IAIChatService {
 					onUsage: usage => {
 						stepUsage = { ...stepUsage, ...usage };
 					},
-				});
+				}, agentInstructions);
 				if (stepUsage) {
 					options.onUsage?.(stepUsage);
 				}
