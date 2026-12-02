@@ -67,14 +67,14 @@ class GraphiteNavigation extends Disposable {
 		}
 		this.controls.add(this.titleService.registerNavigationControl(navigation));
 		const actions = [
-			{ id: 'workbench.action.graphite.home', label: 'Graphite', icon: Codicon.layers, view: 'home' },
+			{ id: 'workbench.action.graphite.home', label: 'Meri Code', icon: Codicon.layers, view: 'home' },
 			{ id: 'workbench.view.explorer', label: localize('graphite.files', "Files"), icon: Codicon.files, view: 'workbench.view.explorer' },
 			{ id: 'workbench.view.search', label: localize('graphite.search', "Search"), icon: Codicon.search, view: 'workbench.view.search' },
 			{ id: 'workbench.view.scm', label: localize('graphite.changes', "Changes"), icon: Codicon.sourceControl, view: 'workbench.view.scm' },
 			{ id: 'tools', label: localize('graphite.tools', "Tools"), icon: Codicon.ellipsis, view: 'tools' },
 		];
 		for (const action of actions) {
-			const label = action.view === 'home' ? localize('graphite.openHome', "Graphite Home") : action.label;
+			const label = action.view === 'home' ? localize('graphite.openHome', "Meri Code Home") : action.label;
 			const button = append(navigation, $<HTMLButtonElement>('button.graphite-nav-button', { type: 'button', 'aria-label': label }));
 			button.classList.toggle('graphite-brand', action.view === 'home');
 			append(button, $('span' + ThemeIcon.asCSSSelector(action.icon), { 'aria-hidden': 'true' }));

@@ -18,7 +18,7 @@ import { IMarkerService } from '../../../../platform/markers/common/markers.js';
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
-import { IAIChatAttachment } from '../common/aiChatSession.js';
+import { findAIChatToolBlock, IAIChatAttachment, IAIChatTaskItem, normalizeAIChatTaskStatus } from '../common/aiChatSession.js';
 
 export interface IAIChatProposal {
 	readonly resource: URI;
@@ -36,18 +36,28 @@ export interface IAIChatToolCall {
 	original?: string;
 	modified?: string;
 	content?: string;
+	steps?: readonly IAIChatTaskItem[];
+	url?: string;
+	title?: string;
+	question?: string;
+	options?: readonly unknown[];
+	multiSelect?: boolean;
+	questions?: readonly unknown[];
 }
 
 const IGNORED_DIRECTORIES = new Set(['node_modules', '.git', '.build', 'out', 'dist']);
 
 /** Reads one workspace tool request; execution still validates paths, trust, and file contents. */
 export function getAIChatToolCall(content: string): IAIChatToolCall | undefined {
-	const match = /^[ \t]*```ide-tool[^\S\r\n]*\r?\n(?<json>[\s\S]*?)^[ \t]*```[^\S\r\n]*$/m.exec(content);
-	if (!match) { return undefined; }
-	const call = JSON.parse(match.groups!.json.trim()) as Partial<IAIChatToolCall>;
+	const block = findAIChatToolBlock(content);
+	if (!block || !block.complete) {
+		return undefined;
+	}
+	const call = JSON.parse(block.rawJson.trim()) as Partial<IAIChatToolCall>;
 	const path = typeof call?.path === 'string' ? call.path
-		: (call?.tool === 'list_files' || call?.tool === 'search_text' || call?.tool === 'diagnostics') && call.path === undefined ? '.'
-			: undefined;
+		: (call?.tool === 'list_files' || call?.tool === 'search_text' || call?.tool === 'diagnostics' || call?.tool === 'plan_tasks' || call?.tool === 'ask_question') && call.path === undefined ? '.'
+			: call?.tool === 'open_preview' && typeof call.url === 'string' ? call.url
+				: undefined;
 	if (!call || typeof call.tool !== 'string' || typeof path !== 'string') {
 		throw new Error(localize('aiChat.invalidTool', "The model requested an invalid tool. Try again with a more specific instruction."));
 	}
@@ -59,11 +69,20 @@ export function getAIChatToolCall(content: string): IAIChatToolCall | undefined 
 		original: call.original,
 		modified: call.modified,
 		content: call.content,
+		steps: Array.isArray(call.steps) ? call.steps : undefined,
+		url: typeof call.url === 'string' ? call.url : undefined,
+		...(typeof call.title === 'string' ? { title: call.title } : {}),
+		...(typeof call.question === 'string' ? { question: call.question } : {}),
+		...(Array.isArray(call.options) ? { options: call.options } : {}),
+		...(typeof call.multiSelect === 'boolean' ? { multiSelect: call.multiSelect } : {}),
+		...(Array.isArray(call.questions) ? { questions: call.questions } : {}),
 	};
 }
 
 /** Workspace tools and reviewed edits. UI code never writes files directly. */
 export class AIChatTools {
+	private previewOpener?: (target: { resource?: URI; url?: string }) => Promise<void>;
+
 	constructor(
 		@IFileService private readonly fileService: IFileService,
 		@ITextModelService private readonly modelService: ITextModelService,
@@ -75,6 +94,10 @@ export class AIChatTools {
 		@IWorkspaceTrustManagementService private readonly trustService: IWorkspaceTrustManagementService,
 	) { }
 
+	setPreviewOpener(opener: ((target: { resource?: URI; url?: string }) => Promise<void>) | undefined): void {
+		this.previewOpener = opener;
+	}
+
 	get workspaceDescription(): string {
 		return this.workspaceService.getWorkspace().folders.map(folder => folder.name).join(', ');
 	}
@@ -83,23 +106,45 @@ export class AIChatTools {
 		const stat = await this.fileService.resolve(resource, { resolveMetadata: true });
 		if (stat.isDirectory) {
 			const children = (stat.children || []).slice(0, 100).map(child => child.name + (child.isDirectory ? '/' : ''));
-			return { uri: resource.toString(), label: basename(resource) + '/', content: `Attached folder listing: ${basename(resource)}\n\n${children.join('\n') || '(empty)'}${(stat.children?.length || 0) > 100 ? '\n[Listing truncated to 100 entries.]' : ''}`.slice(0, 20_000) };
+			return { uri: resource.toString(), kind: 'folder', label: basename(resource) + '/', content: `Attached folder listing: ${basename(resource)}\n\n${children.join('\n') || '(empty)'}${(stat.children?.length || 0) > 100 ? '\n[Listing truncated to 100 entries.]' : ''}`.slice(0, 20_000) };
 		}
 		if ((stat.size || 0) > 1_000_000) { throw new Error(localize('aiChat.largeAttachment', "This file is too large to attach. Attach a selection from the editor instead.")); }
 		const reference = await this.modelService.createModelReference(resource);
 		try {
 			const model = reference.object.textEditorModel;
 			const text = model.getValue();
-			return { uri: resource.toString(), label: basename(resource), content: `Attached file: ${basename(resource)}\n\n\`\`\`${model.getLanguageId()}\n${text.slice(0, 20_000)}\n\`\`\`${text.length > 20_000 ? '\n[Truncated to 20,000 characters.]' : ''}` };
+			return { uri: resource.toString(), kind: 'file', label: basename(resource), content: `Attached file: ${basename(resource)}\n\n\`\`\`${model.getLanguageId()}\n${text.slice(0, 20_000)}\n\`\`\`${text.length > 20_000 ? '\n[Truncated to 20,000 characters.]' : ''}` };
 		} finally { reference.dispose(); }
 	}
 
-	async execute(content: string, readFiles: Map<string, string>, token: CancellationToken): Promise<{ text: string; proposal?: IAIChatProposal } | undefined> {
+	async execute(content: string, readFiles: Map<string, string>, token: CancellationToken): Promise<{ text: string; proposal?: IAIChatProposal; checklist?: readonly IAIChatTaskItem[] } | undefined> {
 		const call = getAIChatToolCall(content);
 		if (!call) { return undefined; }
 		if (token.isCancellationRequested) { throw new CancellationError(); }
+		if (call.tool === 'plan_tasks') {
+			const checklist = normalizeTaskChecklist(call.steps);
+			return { text: 'Task checklist updated cleanly.', checklist };
+		}
 		if (!this.trustService.isWorkspaceTrusted()) {
 			throw new Error(localize('aiChat.trust', "Trust this workspace before using Agent tools."));
+		}
+		if (call.tool === 'open_preview') {
+			const rawTarget = (call.url ?? call.path ?? '').trim();
+			if (/^https?:\/\//i.test(rawTarget)) {
+				const parsed = validateLocalPreviewUrl(rawTarget);
+				if (this.previewOpener) {
+					await this.previewOpener({ url: parsed });
+				}
+				return { text: `Opened live browser preview at ${parsed}. Users can inspect and comment on page elements with Ctrl+Shift+C.` };
+			}
+			const previewUri = this.resolvePath(rawTarget);
+			await this.fileService.stat(previewUri);
+			if (this.previewOpener) {
+				await this.previewOpener({ resource: previewUri });
+			} else {
+				await this.editorService.openEditor({ resource: previewUri });
+			}
+			return { text: `Opened live browser preview for ${basename(previewUri)}. Users can inspect and comment on page elements with Ctrl+Shift+C.` };
 		}
 		const resource = this.resolvePath(call.path);
 		if (call.tool === 'list_files') {
@@ -254,6 +299,10 @@ export class AIChatTools {
 		} catch { /* Ignore unreadable or binary files during workspace search. */ }
 	}
 
+	resolveWorkspaceUri(path: string): URI {
+		return this.resolvePath(path);
+	}
+
 	private resolvePath(path: string): URI {
 		const raw = path.trim().replace(/\\/g, '/');
 		if (raw.startsWith('/') || raw.includes(':') || raw.split('/').includes('..') || raw.includes('\0')) {
@@ -325,4 +374,36 @@ export class AIChatTools {
 			}
 		} finally { reference.dispose(); }
 	}
+}
+
+function normalizeTaskChecklist(steps: readonly IAIChatTaskItem[] | undefined): IAIChatTaskItem[] {
+	if (!Array.isArray(steps) || !steps.length) {
+		throw new Error(localize('aiChat.invalidPlanTasks', "plan_tasks requires a non-empty array of steps."));
+	}
+	const valid = steps
+		.filter(step => step && typeof step.title === 'string' && step.title.trim())
+		.slice(0, 12)
+		.map(step => ({
+			title: step.title.trim().slice(0, 160),
+			status: normalizeAIChatTaskStatus(step.status),
+		}));
+	if (!valid.length) {
+		throw new Error(localize('aiChat.invalidPlanTasks', "plan_tasks requires a non-empty array of steps."));
+	}
+	return valid;
+}
+
+function validateLocalPreviewUrl(rawUrl: string): string {
+	let parsed: URL;
+	try {
+		parsed = new URL(rawUrl);
+	} catch {
+		throw new Error(localize('aiChat.invalidPreviewUrl', "Preview URL is invalid."));
+	}
+	const host = parsed.hostname.toLowerCase();
+	const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+	if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !isLocal) {
+		throw new Error(localize('aiChat.previewLocalOnly', "Live preview URLs must point to localhost or a relative workspace file."));
+	}
+	return parsed.toString();
 }

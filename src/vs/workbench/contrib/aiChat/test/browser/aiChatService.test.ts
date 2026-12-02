@@ -16,7 +16,7 @@ import { InMemoryStorageService, IStorageService, StorageScope } from '../../../
 import { AIChatService } from '../../browser/aiChatService.js';
 import { AIChatTools } from '../../browser/aiChatTools.js';
 import { IAIChatTransportService } from '../../common/aiChatTransport.js';
-import { AIChatApprovalMode } from '../../common/aiChatSession.js';
+import { AIChatApprovalMode, IAIChatTaskItem } from '../../common/aiChatSession.js';
 
 suite('AI Chat service', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -264,5 +264,289 @@ suite('AI Chat service', () => {
 		restored.deleteAgent(created.id);
 		assert.deepStrictEqual(restored.agents.map(agent => agent.id), ['meri']);
 		assert.strictEqual(restored.activeAgent.id, 'meri');
+	});
+
+	test('orchestrates dual-model Planner-Executor flow and combines usage across roles', async () => {
+		const requests: { url: string; model: string; effort?: string; system: string; hasCoordinatorPlan: boolean }[] = [];
+		let workerStep = 0;
+		instantiation.stub(IAIChatTransportService, {
+			request: async (url, init) => {
+				const body = JSON.parse(String(init.body)) as { model: string; reasoning_effort?: string; messages: { role: string; content: string }[] };
+				const system = body.messages[0]?.content || '';
+				const hasCoordinatorPlan = body.messages.some(message => message.content.includes('Coordinator plan (prepared by strong-planner):'));
+				requests.push({ url: String(url), model: body.model, effort: body.reasoning_effort, system, hasCoordinatorPlan });
+				if (body.model === 'strong-planner') {
+					return new Response(JSON.stringify({
+						choices: [{ message: { content: '1. Update main.ts greeting\n2. Verify result' } }],
+						usage: { prompt_tokens: 40, completion_tokens: 15, total_tokens: 55 },
+					}), { headers: { 'Content-Type': 'application/json' } });
+				}
+				const reply = workerStep++ === 0
+					? '```ide-tool\n{"tool":"propose_edit","path":"main.ts","original":"a","modified":"b"}\n```'
+					: 'Completed the edit per the plan.';
+				return new Response(JSON.stringify({
+					choices: [{ message: { content: reply } }],
+					usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 },
+				}), { headers: { 'Content-Type': 'application/json' } });
+			},
+		});
+		let editsApplied = 0;
+		instantiation.stubInstance(AIChatTools, {
+			workspaceDescription: 'workspace',
+			execute: async () => ({ text: 'Proposed edit', proposal: { resource: URI.file('/workspace/main.ts'), original: 'a', modified: 'b', state: 'pending' } }),
+			accept: async proposal => { editsApplied++; proposal.state = 'accepted'; },
+		});
+
+		const service = store.add(instantiation.createInstance(AIChatService));
+		const planner = { endpoint: 'https://planner.example/v1', model: 'strong-planner', reasoningLevels: ['low', 'high'], stream: false } as const;
+		const worker = { endpoint: 'https://worker.example/v1', model: 'fast-worker', reasoningLevels: [], stream: false } as const;
+		await service.configure(planner, 'planner-key');
+		await service.configure(worker, 'worker-key');
+		await service.setDualModelEnabled(true);
+		await service.selectRoleConnection('planner', planner);
+		await service.selectRoleConnection('worker', worker);
+		service.activeSession.mode = 'agent';
+		service.activeSession.effort = 'high';
+
+		const phases: string[] = [];
+		const steps: string[] = [];
+		let planOutput = '';
+		let planDuration = 0;
+		let finalReply = '';
+		let totalTokens = 0;
+		await service.send([{ role: 'user', content: 'Update main.ts' }], chunk => finalReply += chunk, CancellationToken.None, 'agent', undefined, {
+			approval: 'full',
+			onPhaseChange: (phase, model) => phases.push(`${phase}:${model}`),
+			onPlan: chunk => planOutput += chunk,
+			onPlanDone: ms => planDuration = ms,
+			onStep: step => steps.push(`${step.tool}:${step.path}:${step.state}`),
+			onUsage: usage => totalTokens += usage.total || 0,
+		});
+
+		assert.deepStrictEqual(phases, ['planning:strong-planner', 'executing:fast-worker']);
+		assert.strictEqual(planOutput, '1. Update main.ts greeting\n2. Verify result');
+		assert.ok(planDuration >= 1);
+		assert.strictEqual(editsApplied, 1);
+		assert.ok(finalReply.includes('Completed the edit per the plan.'));
+		assert.strictEqual(totalTokens, 115);
+		assert.deepStrictEqual(steps, [
+			'plan:strong-planner:running',
+			'plan:strong-planner:done',
+			'propose_edit:main.ts:running',
+			'propose_edit:main.ts:done',
+		]);
+		assert.strictEqual(requests.length, 3);
+		assert.deepStrictEqual(
+			requests.map(r => ({ url: r.url, model: r.model, effort: r.effort, hasCoordinatorPlan: r.hasCoordinatorPlan })),
+			[
+				{ url: 'https://planner.example/v1/chat/completions', model: 'strong-planner', effort: 'high', hasCoordinatorPlan: false },
+				{ url: 'https://worker.example/v1/chat/completions', model: 'fast-worker', effort: undefined, hasCoordinatorPlan: true },
+				{ url: 'https://worker.example/v1/chat/completions', model: 'fast-worker', effort: undefined, hasCoordinatorPlan: true },
+			],
+		);
+		assert.ok(requests[0].system.includes('Planner (coordinator)'));
+		assert.ok(requests[1].system.includes('Agent mode'));
+
+		const restored = store.add(instantiation.createInstance(AIChatService));
+		assert.strictEqual(restored.dualModelEnabled, true);
+		assert.strictEqual(restored.plannerConnection.model, 'strong-planner');
+		assert.strictEqual(restored.workerConnection.model, 'fast-worker');
+	});
+
+	test('streams live plan_tasks checklists through the agent loop and finalizes active items', async () => {
+		let turn = 0;
+		instantiation.stub(IAIChatTransportService, {
+			request: async () => {
+				const step = turn++;
+				const reply = step === 0
+					? '```ide-tool\n' + JSON.stringify({
+						tool: 'plan_tasks',
+						steps: [
+							{ title: 'Create login.html', status: 'in_progress' },
+							{ title: 'Open live preview', status: 'pending' },
+						],
+					}) + '\n```'
+					: step === 1
+						? '```ide-tool\n{"tool":"write_file","path":"login.html","content":"<h1>Login</h1>"}\n```'
+						: 'Login page created.';
+				return new Response(JSON.stringify({ choices: [{ message: { content: reply } }] }), { headers: { 'Content-Type': 'application/json' } });
+			},
+		});
+		instantiation.stubInstance(AIChatTools, {
+			workspaceDescription: 'workspace',
+			execute: async (content: string) => {
+				if (content.includes('"plan_tasks"')) {
+					return {
+						text: 'Task checklist updated cleanly.',
+						checklist: [
+							{ title: 'Create login.html', status: 'in_progress' as const },
+							{ title: 'Open live preview', status: 'pending' as const },
+						],
+					};
+				}
+				return {
+					text: 'New file proposed',
+					proposal: { resource: URI.file('/workspace/login.html'), original: '', modified: '<h1>Login</h1>', isNewFile: true, state: 'pending' as const },
+				};
+			},
+			accept: async proposal => { proposal.state = 'accepted'; },
+		});
+
+		const service = store.add(instantiation.createInstance(AIChatService));
+		const snapshots: (readonly IAIChatTaskItem[])[] = [];
+		await service.send([{ role: 'user', content: 'Build login.html' }], () => { }, CancellationToken.None, 'agent', undefined, {
+			approval: 'full',
+			onChecklist: items => snapshots.push(items.map(item => ({ ...item }))),
+		});
+
+		assert.strictEqual(snapshots.length, 2);
+		assert.deepStrictEqual(snapshots[0], [
+			{ title: 'Create login.html', status: 'in_progress' },
+			{ title: 'Open live preview', status: 'pending' },
+		]);
+		assert.deepStrictEqual(snapshots[1], [
+			{ title: 'Create login.html', status: 'done' },
+			{ title: 'Open live preview', status: 'pending' },
+		]);
+	});
+
+	test('queues and deduplicates browser element attachments and notifies removal or send listeners', () => {
+		const service = store.add(instantiation.createInstance(AIChatService));
+		const requested: string[] = [];
+		const removed: string[] = [];
+		const sent: string[] = [];
+		store.add(service.onDidRequestAttachment(a => requested.push(a.label)));
+		store.add(service.onDidRemoveSessionAttachment(a => removed.push(a.label)));
+		store.add(service.onDidSendSessionAttachments(items => sent.push(...items.map(i => i.label))));
+
+		const first = { uri: 'file:///workspace/login.html', elementId: 'el-1', kind: 'element' as const, label: '[#1] <button>', detail: 'Make green', content: 'btn' };
+		const firstUpdated = { ...first, detail: 'Make bright green' };
+		const second = { uri: 'file:///workspace/login.html', elementId: 'el-2', kind: 'element' as const, label: '[#2] <input>', detail: 'Round corners', content: 'input' };
+		service.enqueueExternalAttachment(first);
+		service.enqueueExternalAttachment(firstUpdated);
+		service.enqueueExternalAttachment(second);
+
+		const drained = service.consumePendingExternalAttachments();
+		assert.strictEqual(drained.length, 2);
+		assert.strictEqual(drained[0].detail, 'Make bright green');
+		assert.strictEqual(drained[1].elementId, 'el-2');
+		assert.strictEqual(service.consumePendingExternalAttachments().length, 0);
+
+		service.notifyAttachmentRemoved(second);
+		service.notifyAttachmentsSent([firstUpdated]);
+		assert.deepStrictEqual(requested, ['[#1] <button>', '[#1] <button>', '[#2] <input>']);
+		assert.deepStrictEqual(removed, ['[#2] <input>']);
+		assert.deepStrictEqual(sent, ['[#1] <button>']);
+	});
+
+	test('automatically nudges once when an agent turn emits only reasoning with no output, and errors if recovery stays empty', async () => {
+		let callCount = 0;
+		let alwaysEmpty = false;
+		instantiation.stub(IAIChatTransportService, {
+			request: async () => {
+				callCount++;
+				if (alwaysEmpty || callCount === 1) {
+					return new Response('data: {"choices":[{"delta":{"reasoning_content":"Still thinking..."}}]}\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+				}
+				return new Response('data: {"choices":[{"delta":{"content":"Recovered answer."}}]}\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+			},
+		});
+		const service = store.add(instantiation.createInstance(AIChatService));
+		let out = '';
+		await service.send([{ role: 'user', content: 'Build page' }], chunk => out += chunk, CancellationToken.None, 'agent', undefined, { approval: 'full' });
+		assert.strictEqual(callCount, 2);
+		assert.strictEqual(out, 'Recovered answer.');
+
+		alwaysEmpty = true;
+		await assert.rejects(
+			service.send([{ role: 'user', content: 'Build page' }], () => { }, CancellationToken.None, 'agent', undefined, { approval: 'full' }),
+			/stopped after thinking/i,
+		);
+	});
+
+	test('executes inline unfenced ide-tool calls mid-response without stopping early, and recovers from truncated inline tool blocks', async () => {
+		let callCount = 0;
+		let alwaysIncomplete = false;
+		const executedRequests: string[] = [];
+		const requests: { messages?: { role: string; content: string }[] }[] = [];
+		instantiation.stubInstance(AIChatTools, {
+			workspaceDescription: 'workspace',
+			execute: async raw => {
+				executedRequests.push(raw);
+				return { text: '1: export const main = 1;' };
+			},
+		});
+		instantiation.stub(IAIChatTransportService, {
+			request: async (_url, init) => {
+				callCount++;
+				requests.push(JSON.parse(String(init.body)));
+				const reply = alwaysIncomplete
+					? 'Still checking.ide-tool {"tool":"read_file"'
+					: callCount === 1
+						? 'Checking the remaining source files before choosing visual structure.ide-tool {"tool":"read_file","path":"main.ts"}'
+						: 'Finished inspecting main.ts.';
+				return new Response(JSON.stringify({ choices: [{ message: { content: reply } }] }), { headers: { 'Content-Type': 'application/json' } });
+			},
+		});
+		const service = store.add(instantiation.createInstance(AIChatService));
+		const steps: { tool: string; path: string; state: string }[] = [];
+		let out = '';
+		await service.send([{ role: 'user', content: 'Create a login page.' }], chunk => out += chunk, CancellationToken.None, 'agent', undefined, {
+			approval: 'full',
+			onStep: step => { steps.push({ tool: step.tool, path: step.path, state: step.state }); },
+		});
+		assert.strictEqual(callCount, 2);
+		assert.strictEqual(executedRequests.length, 1);
+		assert.ok(steps.some(s => s.tool === 'read_file' && s.path === 'main.ts' && s.state === 'done'));
+		assert.ok(requests[1].messages?.some(m => m.role === 'user' && m.content.includes('IDE tool result')));
+		assert.ok(out.includes('Finished inspecting main.ts.'));
+
+		callCount = 0;
+		alwaysIncomplete = true;
+		await assert.rejects(
+			service.send([{ role: 'user', content: 'Create a login page.' }], () => { }, CancellationToken.None, 'agent', undefined, { approval: 'full' }),
+			/before completing its tool request/i,
+		);
+		assert.strictEqual(callCount, 2);
+	});
+
+	test('pauses agent loop for ask_question without triggering approval prompt and resumes with answers', async () => {
+		let callCount = 0;
+		let approvalPrompts = 0;
+		const requests: { messages?: { role: string; content: string }[] }[] = [];
+		instantiation.stub(IAIChatTransportService, {
+			request: async (_url, init) => {
+				callCount++;
+				requests.push(JSON.parse(String(init.body)));
+				const reply = callCount === 1
+					? 'Before writing code, please pick:\n```ide-tool\n{"tool":"ask_question","title":"UI Direction","questions":[{"question":"Choose visual style","options":[{"label":"Glass Dark","recommended":true},{"label":"Minimal Light"}]}]}\n```'
+					: 'Building with Glass Dark + custom footer!';
+				return new Response(JSON.stringify({ choices: [{ message: { content: reply } }] }), { headers: { 'Content-Type': 'application/json' } });
+			},
+		});
+		const service = store.add(instantiation.createInstance(AIChatService));
+		const steps: string[] = [];
+		let out = '';
+		await service.send([{ role: 'user', content: 'Design landing page' }], chunk => out += chunk, CancellationToken.None, 'agent', undefined, {
+			approval: 'ask',
+			approveTool: async () => { approvalPrompts++; return true; },
+			askQuestions: async prompt => ({
+				...prompt,
+				status: 'answered',
+				answers: [{
+					questionId: prompt.questions[0].id,
+					question: prompt.questions[0].question,
+					selectedOptions: ['Glass Dark'],
+					customAnswer: 'Include sticky top nav',
+				}],
+			}),
+			onStep: step => { steps.push(`${step.tool}:${step.state}`); },
+		});
+		assert.strictEqual(approvalPrompts, 0);
+		assert.strictEqual(callCount, 2);
+		assert.deepStrictEqual(steps, ['ask_question:waiting', 'ask_question:done']);
+		const toolResultMsg = requests[1].messages?.find(m => m.role === 'user' && m.content.includes('Glass Dark (Recommended)'));
+		assert.ok(toolResultMsg?.content.includes('Custom: Include sticky top nav'));
+		assert.ok(out.includes('Building with Glass Dark'));
 	});
 });

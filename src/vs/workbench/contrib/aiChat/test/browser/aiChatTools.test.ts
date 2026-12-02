@@ -20,7 +20,7 @@ import { IWorkspaceContextService } from '../../../../../platform/workspace/comm
 import { IWorkspaceTrustManagementService } from '../../../../../platform/workspace/common/workspaceTrust.js';
 import { testWorkspace } from '../../../../../platform/workspace/test/common/testWorkspace.js';
 import { IEditorService } from '../../../../services/editor/common/editorService.js';
-import { AIChatTools } from '../../browser/aiChatTools.js';
+import { AIChatTools, getAIChatToolCall } from '../../browser/aiChatTools.js';
 
 suite('AI Chat workspace tools', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -149,5 +149,82 @@ suite('AI Chat workspace tools', () => {
 		assert.deepStrictEqual({ hasApp: list?.text.includes('src/app.ts'), skippedModules: !list?.text.includes('node_modules'), search: search?.text }, {
 			hasApp: true, skippedModules: true, search: 'src/app.ts:1: export const landingTitle = "Graphite";',
 		});
+	});
+
+	test('validates plan_tasks checklists and opens local workspace or localhost previews via open_preview', async () => {
+		const { tools } = setupTools();
+		await assert.rejects(tools.execute('```ide-tool\n{"tool":"plan_tasks","steps":[]}\n```', new Map(), CancellationToken.None), /non-empty array/);
+		const planned = await tools.execute('```ide-tool\n' + JSON.stringify({
+			tool: 'plan_tasks',
+			steps: [
+				{ title: '  Inspect structure  ', status: 'done' },
+				{ title: 'Style primary CTA', status: 'in_progress' },
+				{ title: 'Check contrast', status: 'unknown' },
+			],
+		}) + '\n```', new Map(), CancellationToken.None);
+		assert.deepStrictEqual(planned?.checklist, [
+			{ title: 'Inspect structure', status: 'done' },
+			{ title: 'Style primary CTA', status: 'in_progress' },
+			{ title: 'Check contrast', status: 'pending' },
+		]);
+
+		const openedTargets: { resource?: string; url?: string }[] = [];
+		tools.setPreviewOpener(async target => {
+			openedTargets.push({ resource: target.resource?.toString(), url: target.url });
+		});
+
+		const filePreview = await tools.execute(request('open_preview', 'login.html'), new Map(), CancellationToken.None);
+		assert.ok(filePreview?.text.includes('login.html'));
+		const localPreview = await tools.execute('```ide-tool\n{"tool":"open_preview","url":"http://127.0.0.1:5173/login"}\n```', new Map(), CancellationToken.None);
+		assert.ok(localPreview?.text.includes('http://127.0.0.1:5173/login'));
+		assert.deepStrictEqual(openedTargets, [
+			{ resource: 'file:///workspace/login.html', url: undefined },
+			{ resource: undefined, url: 'http://127.0.0.1:5173/login' },
+		]);
+
+		await assert.rejects(tools.execute('```ide-tool\n{"tool":"open_preview","url":"https://example.com"}\n```', new Map(), CancellationToken.None), /localhost/);
+		await assert.rejects(tools.execute(request('open_preview', '../secret.html'), new Map(), CancellationToken.None), /relative path/);
+	});
+
+	test('parses and executes inline unfenced and single-line fenced ide-tool blocks cleanly', async () => {
+		const { tools, counts } = setupTools();
+		assert.deepStrictEqual(
+			getAIChatToolCall('...and visual structure.ide-tool {"tool":"read_file","path":"src/workspace.ts"}'),
+			{
+				tool: 'read_file',
+				path: 'src/workspace.ts',
+				recursive: undefined,
+				query: undefined,
+				original: undefined,
+				modified: undefined,
+				content: undefined,
+				steps: undefined,
+				url: undefined,
+			},
+		);
+		assert.deepStrictEqual(
+			getAIChatToolCall('Inspecting.```ide-tool {"tool":"list_files"} ```')?.tool,
+			'list_files',
+		);
+		assert.strictEqual(getAIChatToolCall('Use ide-tool blocks without braces to mention tools.'), undefined);
+		assert.throws(() => getAIChatToolCall('```ide-tool\n{broken json}\n```'), SyntaxError);
+		assert.throws(() => getAIChatToolCall('Checking.ide-tool {"path":"src/workspace.ts"}'), /invalid tool/i);
+
+		const readResult = await tools.execute('Checking structure.ide-tool {"tool":"read_file","path":"src/workspace.ts"}', new Map(), CancellationToken.None);
+		assert.ok(readResult?.text.includes('const value = 1;'));
+		assert.strictEqual(counts().reads, 1);
+	});
+
+	test('parses structured and shorthand ask_question tool blocks cleanly', () => {
+		const structured = getAIChatToolCall('```ide-tool\n{"tool":"ask_question","title":"Auth Choice","questions":[{"question":"Which method?","options":[{"label":"Email","recommended":true},"OAuth"]}]}\n```');
+		assert.strictEqual(structured?.tool, 'ask_question');
+		assert.strictEqual(structured?.path, '.');
+		assert.strictEqual(structured?.title, 'Auth Choice');
+		assert.strictEqual(structured?.questions?.length, 1);
+
+		const shorthand = getAIChatToolCall('Checking preference.ide-tool {"tool":"ask_question","question":"Dark or light?","options":["Dark (Recommended)","Light"]}');
+		assert.strictEqual(shorthand?.tool, 'ask_question');
+		assert.strictEqual(shorthand?.question, 'Dark or light?');
+		assert.deepStrictEqual(shorthand?.options, ['Dark (Recommended)', 'Light']);
 	});
 });

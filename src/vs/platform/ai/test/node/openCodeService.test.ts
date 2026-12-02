@@ -40,7 +40,7 @@ suite('OpenCode application connection', () => {
 		const text = await service.generate({ directory: '/project', model: { id: 'coder', providerID: 'custom', variant: 'max' }, prompt: 'Review the code' }, CancellationToken.None);
 		const id = (calls[0].body as { id: string }).id;
 		assert.deepStrictEqual({ text, calls }, { text: 'سلام', calls: [
-			{ path: '/api/session', method: 'POST', body: { id, title: 'Graphite', model: { id: 'coder', providerID: 'custom', variant: 'max' }, location: { directory: '/project' }, permissions: [{ action: '*', resource: '*', effect: 'deny' }] } },
+			{ path: '/api/session', method: 'POST', body: { id, title: 'Meri Code', model: { id: 'coder', providerID: 'custom', variant: 'max' }, location: { directory: '/project' }, permissions: [{ action: '*', resource: '*', effect: 'deny' }] } },
 			{ path: `/api/session/${id}/generate`, method: 'POST', body: { prompt: 'Review the code' } },
 			{ path: `/api/session/${id}`, method: 'DELETE', body: undefined },
 		] });

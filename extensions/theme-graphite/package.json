@@ -9,8 +9,8 @@
 	"categories": ["Themes"],
 	"contributes": {
 		"themes": [
-			{ "id": "Graphite Dark", "label": "%darkLabel%", "uiTheme": "vs-dark", "path": "./themes/graphite-dark.json" },
-			{ "id": "Graphite Light", "label": "%lightLabel%", "uiTheme": "vs", "path": "./themes/graphite-light.json" }
+			{ "id": "Meri Code Dark", "label": "%darkLabel%", "uiTheme": "vs-dark", "path": "./themes/graphite-dark.json" },
+			{ "id": "Meri Code Light", "label": "%lightLabel%", "uiTheme": "vs", "path": "./themes/graphite-light.json" }
 		],
 		"productIconThemes": [{ "id": "graphite", "label": "%iconsLabel%", "path": "./icons/graphite-product-icon-theme.json" }],
 		"iconThemes": [{ "id": "graphite", "label": "%filesLabel%", "path": "./icons/graphite-file-icon-theme.json" }]

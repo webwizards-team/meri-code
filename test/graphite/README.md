@@ -1,12 +1,12 @@
-# Graphite workbench
+# Meri Code workbench
 
-Graphite is a project-focused interface on the Code OSS workbench. A horizontal project bar and a dedicated Home editor provide its own entry points; native Grid, SplitView, Monaco, terminal, command palette, extension compatibility, and user settings remain the infrastructure. The implementation uses the existing TypeScript/DOM workbench components without a second frontend build or a global CSS reset.
+Meri Code is a project-focused interface on the Code OSS workbench. A horizontal project bar and a dedicated Home editor provide its own entry points; native Grid, SplitView, Monaco, terminal, command palette, extension compatibility, and user settings remain the infrastructure. The implementation uses the existing TypeScript/DOM workbench components without a second frontend build or a global CSS reset.
 
 ## What is implemented
 
-- Graphite Light by default and an optional Graphite Dark, with neutral surfaces, restrained borders, monochrome primary actions, matching syntax colors, a Lucide product-icon theme, and a separate file-icon theme. Explicit theme preferences take precedence over the default.
+- Meri Code Light by default and an optional Meri Code Dark, with neutral surfaces, restrained borders, monochrome primary actions, matching syntax colors, a Lucide product-icon theme, and a separate file-icon theme. Explicit theme preferences take precedence over the default.
 - Scoped shell styling on Modern UI, connected editor tabs, existing native density controls, short interruptible state transitions, optional translucent menus, high-contrast theme compatibility, and reduced-motion handling.
-- A horizontal Graphite project bar with Home, Files, Search, Changes, and a searchable Tools menu. Native view switching moves to the top of the sidebar by default, retaining access to extension-contributed views. Explicit layout preferences take precedence.
+- A horizontal Meri Code project bar with Home, Files, Search, Changes, and a searchable Tools menu. Native view switching moves to the top of the sidebar by default, retaining access to extension-contributed views. Explicit layout preferences take precedence.
 - A native Home editor with the current project, actual recently opened workspace files, recent projects, file creation, command search, and assistant entry points. It restores and splits like other editor tabs, adapts to narrow editor groups, and opens on startup only when no editor is restored and no explicit startup preference is set.
 - Bundled Inter, Vazirmatn, and JetBrains Mono with their licenses. The interface font takes precedence over platform defaults; explicit editor font settings continue to take precedence over the default.
 - One primary AI Chat surface. Set `aiChat.primaryAssistant` to `false` to also expose the original Chat view. `Ctrl+Alt+I` opens the primary assistant on Windows/Linux.
@@ -28,7 +28,7 @@ corepack pnpm run build-fast --client-only
 node test/graphite/preview.mjs
 ```
 
-Open `http://127.0.0.1:9847/`. This is the real web workbench, with a temporary in-memory example workspace and the built-in Graphite extension. It is not an exported mockup and does not edit the local project. The port can be set with `GRAPHITE_PREVIEW_PORT`.
+Open `http://127.0.0.1:9847/`. This is the real web workbench, with a temporary in-memory example workspace and the built-in Meri Code theme extension. It is not an exported mockup and does not edit the local project. The port can be set with `GRAPHITE_PREVIEW_PORT`.
 
 Append `?home` to start with Home instead of the sample file. `GRAPHITE_PREVIEW_URL` points the smoke test at a different preview address.
 
@@ -53,9 +53,9 @@ corepack pnpm run test-node --run src/vs/workbench/contrib/aiChat/test/common/ai
 
 ## Ownership and configuration
 
-Open **Model Settings → Detect OpenCode**, then select an available model. Keep OpenCode V2 running and configure providers there. Graphite discovers its authenticated local service using the official `@opencode/client/service` API; neither provider keys nor the service password are returned to the renderer. The local web preview has a same-origin bridge; a separately hosted web app needs its host to provide that bridge. Native desktop connections use the shared-process channel. Model catalogs are scoped to the open local workspace; virtual preview workspaces use the preview server's working directory. The model menu refreshes the connected app's catalog when opened.
+Open **Model Settings → Detect OpenCode**, then select an available model. Keep OpenCode V2 running and configure providers there. Meri Code discovers its authenticated local service using the official `@opencode/client/service` API; neither provider keys nor the service password are returned to the renderer. The local web preview has a same-origin bridge; a separately hosted web app needs its host to provide that bridge. Native desktop connections use the shared-process channel. Model catalogs are scoped to the open local workspace; virtual preview workspaces use the preview server's working directory. The model menu refreshes the connected app's catalog when opened.
 
-OpenCode text generation currently returns one completed response, rather than token streaming. Graphite sends the conversation through a temporary OpenCode session at the chosen project and model/variant, calls the transient text-generation API, then removes that temporary session. OpenCode tools are denied; Graphite continues to own workspace actions and their existing approval controls. Other apps need a supported local API or their own adapter; installation alone does not make a closed application callable.
+OpenCode text generation currently returns one completed response, rather than token streaming. Meri Code sends the conversation through a temporary OpenCode session at the chosen project and model/variant, calls the transient text-generation API, then removes that temporary session. OpenCode tools are denied; Meri Code continues to own workspace actions and their existing approval controls. Other apps need a supported local API or their own adapter; installation alone does not make a closed application callable.
 
 The connected-app changes were checked with TypeScript, targeted linting, protocol/service tests, browser interaction tests, and one short request through the installed OpenCode V2 service. Native Electron window behavior was not exercised. The full layer check reaches existing missing `electron` / `original-fs` type declarations in the Electron main configuration; the main client type check passes.
 
@@ -71,9 +71,9 @@ The connected-app changes were checked with TypeScript, targeted linting, protoc
 | Presentation and input interaction | `src/vs/workbench/contrib/aiChat/browser/aiChatView.ts` |
 | Protocol, bounded history restoration, complete-code parsing | `src/vs/workbench/contrib/aiChat/common/` |
 
-`graphite.enabled` controls the additional shell typography and styling. `graphite.translucentMenus` enables the optional menu treatment. `graphite.adaptiveLayout` temporarily collapses the file sidebar below a 1100-wide window when the assistant is visible and restores it at 1180; manual visibility changes take precedence. New workspaces start with a 240-wide file sidebar. Layout density continues to use `window.density.layout` (`default` or `compact`); the command **Graphite: Toggle Compact Layout** changes it. All color/icon/font defaults use the configuration system, so explicit profile/user/workspace preferences retain priority.
+`graphite.enabled` controls the additional shell typography and styling. `graphite.translucentMenus` enables the optional menu treatment. `graphite.adaptiveLayout` temporarily collapses the file sidebar below a 1100-wide window when the assistant is visible and restores it at 1180; manual visibility changes take precedence. New workspaces start with a 240-wide file sidebar. Layout density continues to use `window.density.layout` (`default` or `compact`); the command **Meri Code: Toggle Compact Layout** changes it. All color/icon/font defaults use the configuration system, so explicit profile/user/workspace preferences retain priority.
 
-`graphite.workspaceNavigation` controls the project bar in the main custom title bar. Native title bars retain their native controls. `graphite.homeOnStartup` controls empty startup; **Graphite: Open Home** remains available in the command palette. Home never replaces a restored file or an explicit `workbench.startupEditor` choice.
+`graphite.workspaceNavigation` controls the project bar in the main custom title bar. Native title bars retain their native controls. `graphite.homeOnStartup` controls empty startup; **Meri Code: Open Home** remains available in the command palette. Home never replaces a restored file or an explicit `workbench.startupEditor` choice.
 
 Normal builds use checked-in assets and need no asset downloads. Maintainers can regenerate the pinned Lucide/font assets with `node build/graphite/sync-assets.mjs`. Versions and upstream locations are pinned in that script; license files sit beside the assets.
 

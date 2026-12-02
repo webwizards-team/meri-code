@@ -11,7 +11,7 @@ import { createRequire } from 'node:module';
 import { getProductionDependencies } from '../lib/dependencies.ts';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const destination = path.resolve(process.argv[2] || path.join(root, 'artifacts', 'Graphite-win32-x64'));
+const destination = path.resolve(process.argv[2] || path.join(root, 'artifacts', 'MeriCode-win32-x64'));
 const bundle = path.join(root, '.build', 'graphite-packaged-out');
 const runtime = path.join(root, '.build', 'electron');
 const app = path.join(destination, 'resources', 'app');
@@ -26,19 +26,19 @@ const electronVersion = fs.readFileSync(path.join(runtime, 'version'), 'utf8').t
 if (electronVersion !== packageJSON.nativeBuild.target) { throw new Error(`Electron ${electronVersion} does not match ${packageJSON.nativeBuild.target}.`); }
 fs.mkdirSync(destination, { recursive: true });
 await fs.promises.cp(runtime, destination, { recursive: true, filter: source => path.basename(source) !== 'default_app.asar' });
-await fs.promises.rename(path.join(destination, 'Code - OSS.exe'), path.join(destination, 'Graphite.exe'));
+await fs.promises.rename(path.join(destination, 'Code - OSS.exe'), path.join(destination, 'Meri Code.exe'));
 fs.mkdirSync(app, { recursive: true });
 await fs.promises.cp(bundle, path.join(app, 'out'), { recursive: true, filter: source => !source.endsWith('.map') && !source.endsWith('nls.metadata.json') });
 const product = {
 	...JSON.parse(fs.readFileSync(path.join(root, 'product.json'), 'utf8')),
-	nameShort: 'Graphite', nameLong: 'Graphite Test', applicationName: 'graphite',
+	nameShort: 'Meri Code', nameLong: 'Meri Code', applicationName: 'meri-code',
 	dataFolderName: '.graphite-test', sharedDataFolderName: '.graphite-test-shared',
-	win32MutexName: 'graphite-test', win32AppUserModelId: 'Graphite.Test', urlProtocol: 'graphite-test',
+	win32MutexName: 'mericode', win32AppUserModelId: 'MeriCode.Editor', urlProtocol: 'meri-code',
 	version: packageJSON.version, date: new Date().toISOString(),
 	commit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
 };
 await fs.promises.writeFile(path.join(app, 'product.json'), JSON.stringify(product, null, '\t'));
-await fs.promises.writeFile(path.join(app, 'package.json'), JSON.stringify({ ...packageJSON, name: 'Graphite', scripts: undefined, devDependencies: undefined }, null, '\t'));
+await fs.promises.writeFile(path.join(app, 'package.json'), JSON.stringify({ ...packageJSON, name: 'Meri Code', scripts: undefined, devDependencies: undefined }, null, '\t'));
 for (const file of ['LICENSE.txt', 'ThirdPartyNotices.txt']) { await fs.promises.copyFile(path.join(root, file), path.join(app, file)); }
 await fs.promises.cp(path.join(root, 'resources'), path.join(app, 'resources'), { recursive: true });
 await fs.promises.cp(path.join(root, 'src', 'vs', 'workbench', 'contrib', 'modernUI', 'browser', 'media', 'fonts'), path.join(app, 'resources', 'graphite-fonts'), { recursive: true });
@@ -113,4 +113,4 @@ await fs.promises.mkdir(path.join(data, 'user-data', 'User'), { recursive: true 
 await fs.promises.mkdir(path.join(data, 'extensions'), { recursive: true });
 await fs.promises.writeFile(path.join(data, 'user-data', 'User', 'settings.json'), JSON.stringify({ 'telemetry.telemetryLevel': 'off' }, null, '\t'));
 await fs.promises.writeFile(path.join(destination, 'BUILD-INFO.json'), JSON.stringify({ version: packageJSON.version, electron: electronVersion, built: product.date, commit: product.commit, nativeSource: nativeSource ? 'VS Code 1.149.0-insider d7885d3da4a36d9ce6e51a1ee2d4710883450396 (matching package versions only)' : 'local', nativeCopies }, null, '\t'));
-console.log(JSON.stringify({ executable: path.join(destination, 'Graphite.exe'), dependencies: copied, nativeCopies: nativeCopies.length }));
+console.log(JSON.stringify({ executable: path.join(destination, 'Meri Code.exe'), dependencies: copied, nativeCopies: nativeCopies.length }));

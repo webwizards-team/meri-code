@@ -70,7 +70,7 @@ export class BrowserAIChatTransportService implements IAIChatTransportService {
 			});
 			if (!response.headers.get('content-type')?.includes('application/json')) {
 				await response.body?.cancel();
-				throw new Error(localize('aiChat.appBridgeUnavailable', "This web host does not support connected apps. Use the desktop app or the local Graphite preview."));
+				throw new Error(localize('aiChat.appBridgeUnavailable', "This web host does not support connected apps. Use the desktop app or the local Meri Code preview."));
 			}
 			const result = await response.json() as { data: T; error?: { message: string } };
 			if (!response.ok || result.error) { throw new Error(result.error?.message || localize('aiChat.appConnectionFailed', "Could not connect to OpenCode. Open OpenCode on this computer and try again.")); }

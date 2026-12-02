@@ -71,7 +71,7 @@ class GraphiteHomePage extends EditorPane {
 	}
 
 	protected createEditor(parent: HTMLElement): void {
-		this.container = append(parent, $('section.graphite-home', { 'aria-label': localize('graphite.homeLabel', "Graphite Home"), tabindex: '0' }));
+		this.container = append(parent, $('section.graphite-home', { 'aria-label': localize('graphite.homeLabel', "Meri Code Home"), tabindex: '0' }));
 	}
 
 	protected override setEditorVisible(visible: boolean): void {
@@ -88,7 +88,7 @@ class GraphiteHomePage extends EditorPane {
 		reset(this.container);
 		const content = append(this.container, $('.graphite-home-content'));
 		const masthead = append(content, $('header.graphite-home-masthead'));
-		append(masthead, $('span.graphite-home-wordmark', undefined, 'Graphite'));
+		append(masthead, $('span.graphite-home-wordmark', undefined, 'Meri Code'));
 		append(masthead, $('span.graphite-home-kicker', undefined, localize('graphite.workspaceLabel', "Your development workspace")));
 		const folders = this.workspaceService.getWorkspace().folders;
 		append(content, $('h1', undefined, folders.length === 1 ? folders[0].name : localize('graphite.homeTitle', "Space for your next idea.")));
@@ -176,7 +176,7 @@ Registry.as<IEditorFactoryRegistry>(EditorExtensions.EditorFactory).registerEdit
 
 registerAction2(class extends Action2 {
 	constructor() {
-		super({ id: 'workbench.action.graphite.home', title: localize2('graphite.homeCommand', "Graphite: Open Home"), f1: true });
+		super({ id: 'workbench.action.graphite.home', title: localize2('graphite.homeCommand', "Meri Code: Open Home"), f1: true });
 	}
 	async run(accessor: ServicesAccessor): Promise<void> {
 		const editorService = accessor.get(IEditorService);

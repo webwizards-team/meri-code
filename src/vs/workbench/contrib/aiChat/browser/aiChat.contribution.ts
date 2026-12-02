@@ -5,6 +5,7 @@
 
 import { Codicon } from '../../../../base/common/codicons.js';
 import { onUnexpectedError } from '../../../../base/common/errors.js';
+import { IJSONSchema } from '../../../../base/common/jsonSchema.js';
 import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { localize, localize2 } from '../../../../nls.js';
@@ -25,6 +26,7 @@ import { AIChatService, IAIChatService } from './aiChatService.js';
 import { AIChatView } from './aiChatView.js';
 import { IAIChatTransportService } from '../common/aiChatTransport.js';
 import { BrowserAIChatTransportService } from './aiChatTransportService.js';
+import './aiChatBrowserEditor.js';
 
 registerSingleton(IAIChatService, AIChatService, InstantiationType.Delayed);
 registerSingleton(IAIChatTransportService, BrowserAIChatTransportService, InstantiationType.Delayed);
@@ -54,6 +56,22 @@ Registry.as<IViewsRegistry>(ViewExtensions.ViewsRegistry).registerViews([{
 		keybindings: { primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyI, when: ContextKeyExpr.and(ContextKeyExpr.equals('config.aiChat.enabled', true), ContextKeyExpr.equals('config.aiChat.primaryAssistant', true)) },
 	},
 }], container);
+
+const connectionSchema: IJSONSchema = {
+	type: 'object',
+	required: ['endpoint', 'model'],
+	additionalProperties: false,
+	properties: {
+		endpoint: { type: 'string' }, model: { type: 'string' }, label: { type: 'string' },
+		application: { type: 'string', enum: ['opencode', 'ollama', 'lmstudio'] }, providerID: { type: 'string' },
+		reasoningLevels: { type: 'array', items: { type: 'string', pattern: '^[\\w.-]{1,80}$' }, uniqueItems: true },
+		contextLimit: { type: 'integer', minimum: 1 },
+		apiFormat: { type: 'string', enum: ['auto', 'openai', 'responses', 'anthropic', 'gemini', 'ollama', 'azure'] },
+		authentication: { type: 'string', enum: ['auto', 'bearer', 'api-key', 'x-api-key', 'x-goog-api-key', 'none'] },
+		stream: { type: 'boolean' }, apiVersion: { type: 'string' }, maxTokens: { type: 'integer', minimum: 1 },
+		transport: { type: 'string', enum: ['auto', 'direct', 'proxy'] }, proxyUrl: { type: 'string' },
+	},
+};
 
 Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).registerConfiguration({
 	id: 'aiChat',
@@ -119,15 +137,23 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 		'aiChat.connections': {
 			type: 'array', default: [], scope: ConfigurationScope.APPLICATION,
 			description: localize('aiChat.connections', "Saved model connections. API keys are stored separately in secret storage."),
-			items: { type: 'object', required: ['endpoint', 'model'], additionalProperties: false, properties: {
-				endpoint: { type: 'string' }, model: { type: 'string' }, label: { type: 'string' },
-				application: { type: 'string', enum: ['opencode', 'ollama', 'lmstudio'] }, providerID: { type: 'string' },
-				reasoningLevels: { type: 'array', items: { type: 'string', pattern: '^[\\w.-]{1,80}$' }, uniqueItems: true },
-				apiFormat: { type: 'string', enum: ['auto', 'openai', 'responses', 'anthropic', 'gemini', 'ollama', 'azure'] },
-				authentication: { type: 'string', enum: ['auto', 'bearer', 'api-key', 'x-api-key', 'x-goog-api-key', 'none'] },
-				stream: { type: 'boolean' }, apiVersion: { type: 'string' }, maxTokens: { type: 'integer', minimum: 1 },
-				transport: { type: 'string', enum: ['auto', 'direct', 'proxy'] }, proxyUrl: { type: 'string' },
-			} },
+			items: connectionSchema,
+		},
+		'aiChat.dualModelEnabled': {
+			type: 'boolean', default: false, scope: ConfigurationScope.APPLICATION,
+			description: localize('aiChat.dualModelEnabled', "Use separate Planner (orchestrator) and Worker (executor) models in Agent mode."),
+		},
+		'aiChat.plannerConnection': {
+			...connectionSchema,
+			required: [],
+			scope: ConfigurationScope.APPLICATION,
+			description: localize('aiChat.plannerConnection', "Model connection used by the Planner to analyze tasks and design steps in dual-model Agent mode."),
+		},
+		'aiChat.workerConnection': {
+			...connectionSchema,
+			required: [],
+			scope: ConfigurationScope.APPLICATION,
+			description: localize('aiChat.workerConnection', "Model connection used by the Worker to execute workspace tools and edits in dual-model Agent mode."),
 		},
 		'aiChat.primaryAssistant': {
 			type: 'boolean', default: true,

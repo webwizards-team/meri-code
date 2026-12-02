@@ -20,7 +20,7 @@ const imports = Object.fromEntries(css.map(name => {
 	return [url, 'data:application/javascript;base64,' + Buffer.from(`globalThis._VSCODE_CSS_LOAD(${JSON.stringify(url)});`).toString('base64')];
 }));
 const extensions = ['theme-graphite', 'theme-defaults', 'typescript-basics', 'json', 'markdown-basics'].map(name => ({ scheme: 'http', authority: `127.0.0.1:${port}`, path: '/extensions/' + name }));
-const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Graphite Preview</title>
+const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Meri Code</title>
 <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#14161d}</style><style id="modules"></style>
 <script>globalThis._VSCODE_FILE_ROOT=${JSON.stringify(origin + '/out')};globalThis._VSCODE_CSS_LOAD=url=>{const sheet=document.getElementById('modules').sheet;sheet.insertRule('@import url('+url+');',sheet.cssRules.length);};</script>
 <script type="importmap">${JSON.stringify({ imports })}</script></head><body><script type="module">
@@ -28,7 +28,7 @@ import {create,commands,URI} from '/out/vs/workbench/workbench.web.main.internal
 import '/out/vs/workbench/contrib/aiChat/test/browser/fixtures/graphitePreview.js';
 globalThis.graphiteCommands=commands;
 create(document.body,{
-	productConfiguration:{nameShort:'Graphite',nameLong:'Graphite Preview',enableTelemetry:false},
+	productConfiguration:{nameShort:'Meri Code',nameLong:'Meri Code',enableTelemetry:false},
 	additionalBuiltinExtensions:${JSON.stringify(extensions)},
 	enableWorkspaceTrust:false,
 	configurationDefaults:{'workbench.commandCenter':true,'window.menuBarVisibility':'compact','telemetry.telemetryLevel':'off','security.workspace.trust.enabled':false,'editor.minimap.enabled':false,'aiChat.proxyUrl':${JSON.stringify(origin + '/ai-chat/proxy')}},
@@ -52,4 +52,4 @@ const server = http.createServer((request, response) => {
 });
 server.listen(port, '127.0.0.1');
 await once(server, 'listening');
-console.log(`Graphite workbench preview: ${origin}`);
+console.log(`Meri Code workbench preview: ${origin}`);

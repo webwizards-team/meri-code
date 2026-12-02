@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { DEFAULT_AI_CHAT_AGENT, restoreAIChatAgents } from '../../common/aiChatAgents.js';
-import { getAIChatCodeBlocks, restoreAIChatSessions } from '../../common/aiChatSession.js';
+import { computeAIChatEditHunk, findAIChatToolBlock, formatAIChatQuestionResult, getAIChatCodeBlocks, normalizeAIChatQuestionPrompt, parsePlanChecklistItems, restoreAIChatSessions, stripAIChatToolBlocks } from '../../common/aiChatSession.js';
 
 suite('AI Chat sessions', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -92,5 +92,208 @@ suite('AI Chat sessions', () => {
 		assert.deepStrictEqual(agents[2], {
 			id: 'custom-2', name: 'Agent', shape: 'circle', color: 'cyan', glasses: 'none', finish: 'glossy', instructions: '',
 		});
+	});
+
+	test('restores dual-model plan, plannerModel, workerModel, and plan step metadata', () => {
+		const [session] = restoreAIChatSessions(JSON.stringify([{
+			id: 'dual-session', title: 'Dual', updated: 10, mode: 'agent', model: 'strong-planner → fast-worker',
+			messages: [{
+				role: 'assistant', content: 'Implemented changes.', mode: 'agent',
+				model: 'strong-planner → fast-worker', plannerModel: 'strong-planner', workerModel: 'fast-worker',
+				plan: '1. Inspect app.ts\n2. Update title',
+				steps: [
+					{ id: 'p1', tool: 'plan', path: 'strong-planner', state: 'done', durationMs: 320, detail: 'Executing with fast-worker' },
+					{ id: 'e1', tool: 'propose_edit', path: 'app.ts', state: 'done', durationMs: 12 },
+				],
+			}],
+		}]));
+		const turn = session.messages[0];
+		assert.deepStrictEqual({
+			plannerModel: turn.plannerModel,
+			workerModel: turn.workerModel,
+			plan: turn.plan,
+			firstStepTool: turn.steps?.[0].tool,
+		}, {
+			plannerModel: 'strong-planner',
+			workerModel: 'fast-worker',
+			plan: '1. Inspect app.ts\n2. Update title',
+			firstStepTool: 'plan',
+		});
+	});
+
+	test('computes accurate diff hunks for line replacement and pure insertion', () => {
+		const replaceHunk = computeAIChatEditHunk('const a = 1;\nconst b = "old";\nconst c = 3;', 'const a = 1;\nconst b = "new";\nconst c = 3;');
+		assert.deepStrictEqual({
+			startLineNumber: replaceHunk.startLineNumber,
+			endLineNumber: replaceHunk.endLineNumber,
+			hasRemovedLines: replaceHunk.hasRemovedLines,
+			afterLineNumber: replaceHunk.afterLineNumber,
+			addedText: replaceHunk.addedText,
+		}, {
+			startLineNumber: 2,
+			endLineNumber: 2,
+			hasRemovedLines: true,
+			afterLineNumber: 2,
+			addedText: 'const b = "new";',
+		});
+
+		const insertHunk = computeAIChatEditHunk('first\nthird', 'first\nadded line\nthird');
+		assert.deepStrictEqual({
+			hasRemovedLines: insertHunk.hasRemovedLines,
+			afterLineNumber: insertHunk.afterLineNumber,
+			addedText: insertHunk.addedText,
+		}, {
+			hasRemovedLines: false,
+			afterLineNumber: 1,
+			addedText: 'added line',
+		});
+	});
+
+	test('parses plan checklist items and restores persisted checklist and browser element attachments', () => {
+		const parsed = parsePlanChecklistItems('Intro text\n1. Inspect login.html\n2. Update button style\n- Open live preview');
+		assert.deepStrictEqual(parsed, [
+			{ title: 'Inspect login.html', status: 'in_progress' },
+			{ title: 'Update button style', status: 'pending' },
+			{ title: 'Open live preview', status: 'pending' },
+		]);
+
+		const [session] = restoreAIChatSessions(JSON.stringify([{
+			id: 'checklist-session', title: 'Login UI', updated: 22, mode: 'agent',
+			attachments: [
+				{
+					uri: 'file:///workspace/login.html',
+					label: '[#1] <button.submit-btn>',
+					content: 'Attached Element Context...',
+					kind: 'element',
+					detail: 'Make the login button green',
+					sourcePath: 'login.html',
+					elementId: 'meri-el-1',
+				},
+			],
+			messages: [{
+				role: 'assistant', content: 'Updated login.html.', mode: 'agent',
+				checklist: [
+					{ title: 'Create login page', status: 'done' },
+					{ title: 'Open browser preview', status: 'in_progress' },
+					{ title: 'Bad status fallback', status: 'weird' },
+					{ title: '', status: 'done' },
+				],
+			}],
+		}]));
+		assert.deepStrictEqual(session.attachments[0], {
+			uri: 'file:///workspace/login.html',
+			label: '[#1] <button.submit-btn>',
+			content: 'Attached Element Context...',
+			kind: 'element',
+			detail: 'Make the login button green',
+			sourcePath: 'login.html',
+			elementId: 'meri-el-1',
+		});
+		assert.deepStrictEqual(session.messages[0].checklist, [
+			{ title: 'Create login page', status: 'done' },
+			{ title: 'Open browser preview', status: 'in_progress' },
+			{ title: 'Bad status fallback', status: 'pending' },
+		]);
+	});
+
+	test('extracts and strips inline, single-line fenced, and partial ide-tool blocks cleanly', () => {
+		const inlineResponse = '...choosing the page entry point and visual structure.ide-tool {"tool":"read_file","path":"src/workspace.ts"}';
+		assert.deepStrictEqual(findAIChatToolBlock(inlineResponse), {
+			rawJson: '{"tool":"read_file","path":"src/workspace.ts"}',
+			complete: true,
+		});
+		assert.strictEqual(stripAIChatToolBlocks(inlineResponse), '...choosing the page entry point and visual structure.');
+
+		const singleLineFenced = 'Checking files.```ide-tool {"tool":"list_files"} ```\nDone.';
+		assert.deepStrictEqual(findAIChatToolBlock(singleLineFenced), {
+			rawJson: '{"tool":"list_files"}',
+			complete: true,
+		});
+		assert.strictEqual(stripAIChatToolBlocks(singleLineFenced), 'Checking files.\nDone.');
+
+		const nestedBraces = 'Creating page.ide-tool {"tool":"write_file","path":"login.html","content":"<style>body{margin:0}</style>"}\nNext.';
+		assert.deepStrictEqual(findAIChatToolBlock(nestedBraces), {
+			rawJson: '{"tool":"write_file","path":"login.html","content":"<style>body{margin:0}</style>"}',
+			complete: true,
+		});
+		assert.strictEqual(stripAIChatToolBlocks(nestedBraces), 'Creating page.\nNext.');
+
+		assert.deepStrictEqual(findAIChatToolBlock('Wait...ide-tool {"tool":"read_file'), {
+			rawJson: '',
+			complete: false,
+		});
+		assert.strictEqual(stripAIChatToolBlocks('Wait...ide-tool {"tool":"read_file'), 'Wait...');
+
+		assert.deepStrictEqual(findAIChatToolBlock('Checking\n```ide-tool\n{"tool":"read'), {
+			rawJson: '',
+			complete: false,
+		});
+		assert.strictEqual(stripAIChatToolBlocks('Checking\n```ide-tool\n{"tool":"read'), 'Checking\n');
+
+		const prose = 'Use ide-tool blocks or `ide-tool` inline code, not guide-tool {"tool":"read_file"}.';
+		assert.strictEqual(findAIChatToolBlock(prose), undefined);
+		assert.strictEqual(stripAIChatToolBlocks(prose), prose);
+	});
+
+	test('normalizes, formats, and restores ask_question prompts with recommended and custom answers cleanly', () => {
+		const normalized = normalizeAIChatQuestionPrompt([
+			{
+				question: 'کدام استایل را ترجیح می‌دهید؟',
+				options: [
+					'کارت شیشه‌ای (Recommended)',
+					{ label: 'مینیمال روشن', description: 'پس‌زمینه ساده' },
+					'سایر',
+				],
+			},
+			{
+				question: 'چه بخش‌هایی اضافه شود؟',
+				multiSelect: true,
+				options: [
+					{ label: 'ورود با ایمیل', recommended: true },
+					{ label: 'فراموشی رمز' },
+				],
+			},
+		], 'ترجیحات طراحی');
+		assert.ok(normalized);
+		assert.strictEqual(normalized.title, 'ترجیحات طراحی');
+		assert.deepStrictEqual(normalized.questions[0].options, [
+			{ label: 'کارت شیشه‌ای', recommended: true },
+			{ label: 'مینیمال روشن', description: 'پس‌زمینه ساده' },
+		]);
+
+		const formatted = formatAIChatQuestionResult({
+			...normalized,
+			status: 'answered',
+			answers: [
+				{
+					questionId: normalized.questions[0].id,
+					question: normalized.questions[0].question,
+					selectedOptions: ['کارت شیشه‌ای'],
+				},
+				{
+					questionId: normalized.questions[1].id,
+					question: normalized.questions[1].question,
+					selectedOptions: ['ورود با ایمیل'],
+					customAnswer: 'ورود با کد یک‌بارمصرف',
+				},
+			],
+		});
+		assert.ok(formatted.includes('کارت شیشه‌ای (Recommended)'));
+		assert.ok(formatted.includes('Custom: ورود با کد یک‌بارمصرف'));
+		assert.ok(formatAIChatQuestionResult({ ...normalized, status: 'skipped' }).includes('skipped'));
+
+		const [restored] = restoreAIChatSessions(JSON.stringify([{
+			id: 'q-session', title: 'Questions', updated: 42, mode: 'agent',
+			messages: [{
+				role: 'assistant', content: 'Done.', mode: 'agent',
+				questions: [
+					{ ...normalized, status: 'answered', answers: [{ questionId: 'q-1', question: 'Q1', selectedOptions: ['کارت شیشه‌ای'] }] },
+					{ ...normalized, id: 'q-prompt-2', status: 'pending' },
+				],
+			}],
+		}]));
+		assert.strictEqual(restored.messages[0].questions?.length, 2);
+		assert.strictEqual(restored.messages[0].questions?.[0].status, 'answered');
+		assert.strictEqual(restored.messages[0].questions?.[1].status, 'cancelled');
 	});
 });

@@ -68,7 +68,7 @@ try {
 		download('https://raw.githubusercontent.com/JetBrains/JetBrainsMono/v2.304/fonts/webfonts/JetBrainsMono-Regular.woff2', path.join(fonts, 'JetBrainsMono.woff2')),
 		download('https://raw.githubusercontent.com/JetBrains/JetBrainsMono/v2.304/OFL.txt', path.join(fonts, 'LICENSE-JetBrainsMono.txt')),
 	]);
-	console.log('Graphite assets synchronized: Lucide 0.468.0, Inter 4.1, Vazirmatn 33.003, JetBrains Mono 2.304.');
+	console.log('Meri Code assets synchronized: Lucide 0.468.0, Inter 4.1, Vazirmatn 33.003, JetBrains Mono 2.304.');
 } finally {
 	await rm(temporary, { recursive: true, force: true });
 }

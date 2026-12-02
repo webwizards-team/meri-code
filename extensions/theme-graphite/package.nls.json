@@ -1,8 +1,8 @@
 {
-	"displayName": "Graphite",
-	"description": "A focused graphite workspace with coordinated light and dark themes and Lucide icons.",
-	"darkLabel": "Graphite Dark",
-	"lightLabel": "Graphite Light",
-	"iconsLabel": "Graphite (Lucide)",
-	"filesLabel": "Graphite Files"
+	"displayName": "Meri Code",
+	"description": "A focused Meri Code workspace with coordinated light and dark themes and Lucide icons.",
+	"darkLabel": "Meri Code Dark",
+	"lightLabel": "Meri Code Light",
+	"iconsLabel": "Meri Code (Lucide)",
+	"filesLabel": "Meri Code Files"
 }

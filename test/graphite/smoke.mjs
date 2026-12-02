@@ -39,7 +39,7 @@ const server = http.createServer(async (request, response) => {
 		const tool = toolSteps === 1 ? { tool: 'read_file', path: 'src/workspace.ts' } : { tool: 'propose_edit', path: 'src/workspace.ts', original: 'files: [],', modified: 'files: ["README.md"],' };
 		send('```ide-tool\n' + JSON.stringify(tool) + '\n```');
 	} else {
-		send('سلام! این یک پاسخ آزمایشی برای بررسی `workspace.ts` است.\n\n```typescript\nexport const greeting = "Hello, Graphite";\n```\n\nReview the code before applying a change.');
+		send('سلام! این یک پاسخ آزمایشی برای بررسی `workspace.ts` است.\n\n```typescript\nexport const greeting = "Hello, Meri Code";\n```\n\nReview the code before applying a change.');
 	}
 	response.end('data: [DONE]\n\n');
 });
@@ -58,13 +58,13 @@ try {
 	await expect(page.locator('.ai-chat-input')).toBeVisible({ timeout: 60_000 });
 	await page.evaluate(() => document.fonts.ready);
 	await expect(page.locator('.monaco-workbench')).toHaveClass(/\bvs\b/);
-	await expect(page.locator('.ai-chat')).toHaveCSS('font-family', /Graphite Inter/);
+	await expect(page.locator('.ai-chat')).toHaveCSS('font-family', /Meri Code Inter/);
 	await expect(page.locator('.ai-chat-suggestion-arrow')).toHaveCount(3);
 	const navigation = page.getByRole('navigation', { name: 'Project Navigation' });
 	await expect(navigation).toBeVisible();
 	await expect.poll(() => navigation.evaluate(element => element.getBoundingClientRect().right <= document.querySelector('.titlebar-center').getBoundingClientRect().left)).toBe(true);
-	await navigation.getByRole('button', { name: 'Graphite Home', exact: true }).click();
-	const home = page.getByRole('region', { name: 'Graphite Home', exact: true });
+	await navigation.getByRole('button', { name: 'Meri Code Home', exact: true }).click();
+	const home = page.getByRole('region', { name: 'Meri Code Home', exact: true });
 	await expect(home.getByRole('heading', { level: 1 })).toHaveText('workspace');
 	await expect(home.getByRole('button', { name: /workspace.ts/ })).toBeVisible();
 	await page.keyboard.press('Tab');
@@ -91,7 +91,7 @@ try {
 		check('one primary assistant');
 		await chat.getByRole('button', { name: 'Connect a model', exact: true }).click();
 		await chat.getByRole('textbox', { name: 'API base URL', exact: true }).fill(endpoint);
-		await chat.getByRole('textbox', { name: 'Model name', exact: true }).fill('Graphite Test Model');
+		await chat.getByRole('textbox', { name: 'Model name', exact: true }).fill('Meri Code Test Model');
 		await chat.getByRole('button', { name: 'Test Connection', exact: true }).click();
 		await expect(chat.getByRole('status')).toContainText('Model connection is working');
 		await chat.getByRole('button', { name: 'Save Connection', exact: true }).click();
@@ -152,16 +152,16 @@ try {
 		await expect(page.locator('.part.editor .monaco-editor .view-lines:visible')).not.toContainText('README.md');
 		check('Agent reads a file, proposes an edit, opens diff, applies, and undoes');
 		await page.evaluate(() => { void globalThis.graphiteCommands.executeCommand('workbench.action.selectTheme'); });
-		await page.locator('.quick-input-box input').fill('Graphite Dark');
-		await expect(page.getByRole('option', { name: /Graphite Dark/ })).toBeVisible();
+		await page.locator('.quick-input-box input').fill('Meri Code Dark');
+		await expect(page.getByRole('option', { name: /Meri Code Dark/ })).toBeVisible();
 		await page.screenshot({ path: path.join(artifacts, 'graphite-picker.png') });
-		await page.getByRole('option', { name: /Graphite Dark/ }).click();
+		await page.getByRole('option', { name: /Meri Code Dark/ }).click();
 		await expect(page.locator('.monaco-workbench')).toHaveClass(/vs-dark/);
 		await page.screenshot({ path: path.join(artifacts, 'graphite-dark.png') });
 		check('neutral dark theme');
 		await page.evaluate(() => { void globalThis.graphiteCommands.executeCommand('workbench.action.selectTheme'); });
-		await page.locator('.quick-input-box input').fill('Graphite Light');
-		await page.getByRole('option', { name: /Graphite Light/ }).click();
+		await page.locator('.quick-input-box input').fill('Meri Code Light');
+		await page.getByRole('option', { name: /Meri Code Light/ }).click();
 		await expect(page.locator('.monaco-workbench')).toHaveClass(/\bvs\b/);
 		await page.screenshot({ path: path.join(artifacts, 'graphite-light.png') });
 		check('light theme');
@@ -175,8 +175,8 @@ try {
 		await expect(chat.getByRole('button', { name: 'Attach File or Selection', exact: true })).toBeFocused();
 		check('high contrast and keyboard navigation');
 		await page.evaluate(() => { void globalThis.graphiteCommands.executeCommand('workbench.action.selectTheme'); });
-		await page.locator('.quick-input-box input').fill('Graphite Light');
-		await page.getByRole('option', { name: /Graphite Light/ }).click();
+		await page.locator('.quick-input-box input').fill('Meri Code Light');
+		await page.getByRole('option', { name: /Meri Code Light/ }).click();
 		await chat.getByRole('button', { name: 'New Chat', exact: true }).click();
 		await page.emulateMedia({ reducedMotion: 'reduce' });
 		await page.setViewportSize({ width: 1024, height: 768 });
@@ -206,7 +206,7 @@ try {
 			await expect.poll(() => narrowPage.locator('.ai-chat-transcript').evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
 			await narrowPage.screenshot({ path: path.join(artifacts, 'graphite-narrow-start.png') });
 			check('first launch in a narrow window keeps all welcome actions visible');
-			await narrowPage.getByRole('button', { name: 'Graphite Home', exact: true }).click();
+			await narrowPage.getByRole('button', { name: 'Meri Code Home', exact: true }).click();
 			const narrowHome = narrowPage.locator('.graphite-home');
 			await expect(narrowHome).toBeVisible();
 			await expect.poll(() => narrowHome.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);

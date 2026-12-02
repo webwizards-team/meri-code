@@ -115,12 +115,12 @@ class AIChatMascotWidget extends Disposable implements IAIChatMascotWidget {
 		}
 		this.doc = this.element.ownerDocument;
 
-		this.fxSvg = svgEl(this.doc, 'svg', { viewBox: '0 0 120 120', class: 'ai-chat-mascot-fx', 'aria-hidden': 'true' });
+		this.fxSvg = svgEl(this.doc, 'svg', { viewBox: '-7 -7 134 134', class: 'ai-chat-mascot-fx', 'aria-hidden': 'true' });
 		this.element.appendChild(this.fxSvg);
 
 		this.wrap = dom.append(this.element, dom.$('.ai-chat-mascot-wrap'));
 		this.svg = svgEl(this.doc, 'svg', {
-			viewBox: '0 0 120 120',
+			viewBox: '-7 -7 134 134',
 			width: options.size,
 			height: options.size,
 			class: 'ai-chat-mascot-svg',
@@ -301,19 +301,19 @@ class AIChatMascotWidget extends Disposable implements IAIChatMascotWidget {
 			const orbit = svgEl(this.doc, 'g', { class: 'ai-chat-mascot-orbit' });
 			orbit.append(
 				svgEl(this.doc, 'circle', {
-					cx: 60, cy: 60, r: 54, fill: 'none', stroke: color.hex,
+					cx: 60, cy: 60, r: 53, fill: 'none', stroke: color.hex,
 					'stroke-width': '2.8', 'stroke-dasharray': '48 120', 'stroke-linecap': 'round', opacity: '0.88',
 				}),
 				svgEl(this.doc, 'circle', {
-					cx: 60, cy: 60, r: 54, fill: 'none', stroke: color.rim,
+					cx: 60, cy: 60, r: 53, fill: 'none', stroke: color.rim,
 					'stroke-width': '2.1', 'stroke-dasharray': '22 146', 'stroke-dashoffset': '-90', 'stroke-linecap': 'round', opacity: '0.78',
 				}),
 			);
 			this.fxSvg.appendChild(orbit);
 		} else if (this.state === 'thinking') {
 			this.fxSvg.append(
-				svgEl(this.doc, 'circle', { cx: 96, cy: 23, r: 3.1, fill: color.hex, opacity: '0.88', class: 'ai-chat-mascot-thought' }),
-				svgEl(this.doc, 'circle', { cx: 105, cy: 13, r: 4.4, fill: color.rim, stroke: color.hex, 'stroke-width': '1.2', opacity: '0.95', class: 'ai-chat-mascot-thought' }),
+				svgEl(this.doc, 'circle', { cx: 93, cy: 24, r: 2.8, fill: color.hex, opacity: '0.88', class: 'ai-chat-mascot-thought' }),
+				svgEl(this.doc, 'circle', { cx: 103, cy: 14, r: 3.8, fill: color.rim, stroke: color.hex, 'stroke-width': '1.2', opacity: '0.95', class: 'ai-chat-mascot-thought' }),
 			);
 		} else if (this.state === 'celebrate') {
 			const dots: readonly [number, number, number, string, string][] = [

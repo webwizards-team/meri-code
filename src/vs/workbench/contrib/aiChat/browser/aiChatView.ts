@@ -39,20 +39,26 @@ import { IViewDescriptorService } from '../../../common/views.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { AIChatApiFormat, AIChatAuthentication, IAIChatMessage, IAIChatUsage } from '../common/aiChatProtocol.js';
 import { AI_CHAT_MASCOT_PALETTE, AI_CHAT_MASCOT_SHAPES, AIChatMascotState, DEFAULT_AI_CHAT_AGENT, getAIChatMascotShape, IAIChatAgentProfile } from '../common/aiChatAgents.js';
-import { AIChatApprovalMode, AIChatEffort, AIChatMode, getAIChatCodeBlocks, IAIChatAttachment, IAIChatTurn, IAIChatTurnStep } from '../common/aiChatSession.js';
+import { AIChatApprovalMode, AIChatEffort, AIChatMode, getAIChatCodeBlocks, IAIChatAttachment, IAIChatQuestionAnswer, IAIChatQuestionPrompt, IAIChatTaskItem, IAIChatTurn, IAIChatTurnStep, stripAIChatToolBlocks } from '../common/aiChatSession.js';
+import { AIChatEditorPresence, IAIChatProposalReviewActions } from './aiChatEditorPresence.js';
 import { createAIChatMascot, IAIChatMascotWidget } from './aiChatMascot.js';
-import { IAIChatConnection, IAIChatService, IAIChatStepEvent } from './aiChatService.js';
+import { connectionsMatch, IAIChatConnection, IAIChatService, IAIChatStepEvent } from './aiChatService.js';
 import { IAIChatProposal } from './aiChatTools.js';
 
 interface IResponseView {
 	content: string;
 	thinking: string;
+	plan: string;
 	thinkingMs: number;
 	durationMs: number;
 	steps: IAIChatTurnStep[];
+	checklist: IAIChatTaskItem[];
+	questions: IAIChatQuestionPrompt[];
 	usage?: IAIChatUsage;
 	running?: boolean;
 	thinkingActive?: boolean;
+	planDone?: boolean;
+	phase?: 'planning' | 'executing';
 	needThinkingSeparator?: boolean;
 	startedAt?: number;
 	expanded: boolean;
@@ -60,6 +66,8 @@ interface IResponseView {
 	readonly mode?: AIChatMode;
 	readonly effort?: AIChatEffort;
 	readonly agentId?: string;
+	readonly plannerModel?: string;
+	readonly workerModel?: string;
 	readonly mascot?: IAIChatMascotWidget;
 	readonly activity: HTMLElement;
 	readonly activityToggle: HTMLButtonElement;
@@ -71,13 +79,23 @@ interface IResponseView {
 	readonly activityBody: HTMLElement;
 	readonly thinkingBlock: HTMLElement;
 	readonly thinkingBody: HTMLElement;
+	readonly planBlock: HTMLElement;
+	readonly planLabel: HTMLElement;
+	readonly planBody: HTMLElement;
 	readonly stepsList: HTMLElement;
+	readonly checklistCard: HTMLElement;
+	readonly checklistList: HTMLElement;
+	readonly questionsHost: HTMLElement;
+	readonly questionDisposables: DisposableStore;
+	readonly workingLine: HTMLElement;
 	readonly pendingApprovals: Map<string, (allow: boolean, allowReads?: boolean) => void>;
+	readonly pendingQuestions: Map<string, (status: IAIChatQuestionPrompt['status'], answers?: readonly IAIChatQuestionAnswer[]) => void>;
 	readonly body: HTMLElement;
 	readonly rendered: MutableDisposable<IRenderedMarkdown>;
 	readonly copyButton: HTMLButtonElement;
 	readonly codeActions: DisposableStore;
 	readonly model?: string;
+	savedTurn?: IAIChatTurn;
 }
 
 /** A model-independent coding conversation beside the editor. */
@@ -102,12 +120,20 @@ export class AIChatView extends ViewPane {
 	private readonly menuOptions = new Map<HTMLElement, HTMLButtonElement[]>();
 	private readonly menuDescriptions = new WeakMap<HTMLButtonElement, HTMLElement>();
 	private readonly codeRenderer: EditorMarkdownCodeBlockRenderer;
+	private readonly editorPresence: AIChatEditorPresence;
 	private response: IResponseView | undefined;
 	private root!: HTMLElement;
+	private welcomeBackdrop!: HTMLElement;
 	private welcome!: HTMLElement;
+	private welcomeAura!: HTMLElement;
 	private welcomeMascotButton!: HTMLButtonElement;
 	private welcomeMascot!: IAIChatMascotWidget;
-	private welcomeAgentName!: HTMLElement;
+	private welcomeModeGlyph!: HTMLElement;
+	private renderedWelcomeGlyphMode: AIChatMode | undefined;
+	private welcomeTitleMain!: HTMLElement;
+	private welcomeTitleAccent!: HTMLElement;
+	private welcomeDescription!: HTMLElement;
+	private headingModeDot!: HTMLElement;
 	private transcript!: HTMLElement;
 	private messages!: HTMLElement;
 	private connectionPanel!: HTMLElement;
@@ -142,6 +168,7 @@ export class AIChatView extends ViewPane {
 	private attachButton!: HTMLButtonElement;
 	private attachmentList!: HTMLElement;
 	private sessionTitle!: HTMLButtonElement;
+	private agentAnchor!: HTMLElement;
 	private agentButton!: HTMLButtonElement;
 	private agentButtonMascot!: IAIChatMascotWidget;
 	private modeButton!: HTMLButtonElement;
@@ -154,6 +181,7 @@ export class AIChatView extends ViewPane {
 	private addMenu!: HTMLElement;
 	private agentMenu!: HTMLElement;
 	private modelMenu!: HTMLElement;
+	private modelRoleTab: 'planner' | 'worker' = 'planner';
 	private modeMenu!: HTMLElement;
 	private approvalMenu!: HTMLElement;
 	private effortMenu!: HTMLElement;
@@ -209,6 +237,7 @@ export class AIChatView extends ViewPane {
 	) {
 		super(options, keybindingService, contextMenuService, configurationService, contextKeyService, viewDescriptorService, instantiationService, openerService, themeService, hoverService);
 		this.codeRenderer = instantiationService.createInstance(EditorMarkdownCodeBlockRenderer);
+		this.editorPresence = this._register(instantiationService.createInstance(AIChatEditorPresence));
 		this._register(configurationService.onDidChangeConfiguration(event => {
 			if (event.affectsConfiguration('aiChat') && this.root) {
 				this.updateControls();
@@ -218,6 +247,16 @@ export class AIChatView extends ViewPane {
 			if (this.root) {
 				this.updateAgentUI();
 			}
+		}));
+		this._register(chatService.onDidRequestAttachment(() => {
+			if (!this.root) { return; }
+			const pending = this.chatService.consumePendingExternalAttachments();
+			if (!pending.length) { return; }
+			for (const item of pending) {
+				this.addAttachment(item);
+			}
+			this.updateControls();
+			this.input?.focus();
 		}));
 		this._register(workspaceService.onDidChangeWorkspaceFolders(() => this.updateControls()));
 		this._register(CommandsRegistry.onDidRegisterCommand(id => {
@@ -230,10 +269,12 @@ export class AIChatView extends ViewPane {
 		this.root = container;
 		container.classList.add('ai-chat');
 		const heading = dom.append(container, dom.$('.ai-chat-heading'));
+		this.headingModeDot = dom.append(heading, dom.$('span.ai-chat-heading-dot', { 'aria-hidden': 'true' }));
 		this.sessionTitle = this.button(heading, this.chatService.activeSession.title, Codicon.edit, () => { void this.renameSession(); });
 		this.sessionTitle.classList.add('ai-chat-session-title');
 		this.sessionTitle.dir = 'auto';
 		this.tokenPill = this.createTokenPill(heading);
+		dom.append(heading, dom.$('span.ai-chat-heading-divider', { 'aria-hidden': 'true' }));
 		this.button(heading, localize('aiChat.history', "Search Conversations"), Codicon.history, () => { void this.showHistory(); }, true);
 		this.button(heading, localize('aiChat.new', "New Chat"), Codicon.add, () => this.newChat(), true);
 		this.settingsButton = this.button(heading, localize('aiChat.settings', "Model Settings"), Codicon.settingsGear, () => this.toggleConnection(), true);
@@ -242,6 +283,7 @@ export class AIChatView extends ViewPane {
 		this.renderAgentPanel(container);
 
 		const transcriptWrap = dom.append(container, dom.$('.ai-chat-transcript-wrap'));
+		this.welcomeBackdrop = dom.append(transcriptWrap, dom.$('.ai-chat-welcome-backdrop', { 'aria-hidden': 'true' }));
 		this.transcript = dom.append(transcriptWrap, dom.$('.ai-chat-transcript', { role: 'log', 'aria-label': localize('aiChat.conversation', "AI conversation"), 'aria-live': 'off', tabindex: '0' }));
 		this._register(dom.addDisposableListener(this.transcript, dom.EventType.SCROLL, () => {
 			this.following = this.transcript.scrollHeight - this.transcript.scrollTop - this.transcript.clientHeight < 48;
@@ -249,27 +291,28 @@ export class AIChatView extends ViewPane {
 		}));
 		this.welcome = dom.append(this.transcript, dom.$('.ai-chat-welcome'));
 		const hero = dom.append(this.welcome, dom.$('.ai-chat-welcome-hero'));
+		this.welcomeAura = dom.append(hero, dom.$('.ai-chat-welcome-aura', { 'aria-hidden': 'true' }));
 		this.welcomeMascotButton = dom.append(hero, dom.$('button.ai-chat-button.ai-chat-mark.ai-chat-welcome-mascot-btn', {
 			type: 'button',
 			'aria-label': localize('aiChat.customizeActiveAgent', "Customize agent mascot and instructions"),
 		})) as HTMLButtonElement;
 		this.welcomeMascot = this._register(createAIChatMascot({
 			agent: this.chatService.activeAgent,
-			size: 46,
+			size: 92,
 			state: 'idle',
 			interactive: true,
 			trackPointerRoot: this.welcome,
 		}));
 		this.welcomeMascotButton.appendChild(this.welcomeMascot.element);
-		this.welcomeAgentName = dom.append(this.welcomeMascotButton, dom.$('span.ai-chat-welcome-agent-name', { dir: 'auto' }, this.chatService.activeAgent.name));
-		const customizeHint = dom.append(this.welcomeMascotButton, dom.$('span.ai-chat-welcome-agent-edit', { 'aria-hidden': 'true' }));
-		customizeHint.classList.add(...ThemeIcon.asClassNameArray(Codicon.edit));
-		this._register(this.hoverService.setupManagedHover(getDefaultHoverDelegate('mouse'), this.welcomeMascotButton, () => localize('aiChat.customizeActiveAgent', "Customize agent mascot and instructions")));
+		this._register(this.hoverService.setupManagedHover(getDefaultHoverDelegate('mouse'), this.welcomeMascotButton, () => localize('aiChat.customizeNamedAgent', "Customize {0}", this.chatService.activeAgent.name)));
 		this._register(dom.addDisposableListener(this.welcomeMascotButton, dom.EventType.CLICK, () => {
 			this.openAgentStudio(this.chatService.activeAgent.id);
 		}));
-		dom.append(this.welcome, dom.$('h2', undefined, localize('aiChat.welcome', "Let's build something.")));
-		dom.append(this.welcome, dom.$('p', undefined, localize('aiChat.description', "A place to think through code, find answers, and turn ideas into your next change.")));
+		this.welcomeModeGlyph = dom.append(hero, dom.$('.ai-chat-welcome-mode-glyph', { 'aria-hidden': 'true' }));
+		const welcomeHeading = dom.append(this.welcome, dom.$('h2.ai-chat-welcome-title'));
+		this.welcomeTitleMain = dom.append(welcomeHeading, dom.$('span.ai-chat-welcome-title-main'));
+		this.welcomeTitleAccent = dom.append(welcomeHeading, dom.$('span.ai-chat-welcome-title-accent'));
+		this.welcomeDescription = dom.append(this.welcome, dom.$('p.ai-chat-welcome-description'));
 		const suggestions = dom.append(this.welcome, dom.$('.ai-chat-suggestions'));
 		for (const suggestion of [
 			{ label: localize('aiChat.explain', "Explain this file"), icon: Codicon.book, prompt: localize('aiChat.explainPrompt', "Explain what this code does and how its main parts work together.") },
@@ -355,14 +398,17 @@ export class AIChatView extends ViewPane {
 		this.addMenuOption(this.addMenu, localize('aiChat.filesAndFolders', "Files and Folders…"), localize('aiChat.filesAndFoldersHint', "Attach text files or a folder listing"), Codicon.attach, undefined, () => { void this.pickFilesAndFolders(); });
 		this.addMenuOption(this.addMenu, localize('aiChat.attachCurrent', "Current File or Selection"), localize('aiChat.attachCurrentHint', "Add the open editor to this message"), Codicon.file, undefined, () => this.attachCurrentFile());
 		this.addMenuOption(this.addMenu, localize('aiChat.searchFiles', "Search Workspace Files…"), localize('aiChat.searchFilesHint', "Find a file to add as context"), Codicon.search, undefined, () => { void this.pickAttachment(false); });
+		this.addMenuOption(this.addMenu, localize('aiChat.openBrowserMenu', "Open Live Browser…"), localize('aiChat.openBrowserMenuHint', "Preview a page or localhost app and comment on elements"), Codicon.globe, undefined, () => {
+			void this.commandService.executeCommand('workbench.action.aiChat.openBrowser', { sideBySide: true });
+		});
 		this.addMenuOption(this.addMenu, localize('aiChat.startPlanning', "Plan mode"), localize('aiChat.planHint', "Create a plan with steps, risks, and validation"), Codicon.lightbulb, undefined, () => this.setMode('plan'));
 		this.addMenuOption(this.addMenu, localize('aiChat.switchToAgent', "Agent mode"), localize('aiChat.agentHint', "Read workspace files and propose changes for review"), Codicon.robot, undefined, () => this.setMode('agent'));
 		this.addMenuOption(this.addMenu, localize('aiChat.workInProject', "Work in a Project…"), localize('aiChat.workInProjectHint', "Open a folder for your conversation"), Codicon.folder, undefined, () => {
 			void this.fileDialogService.pickFolderAndOpen({ forceNewWindow: false }).catch(error => this.showError(error));
 		});
 		this.addMenuOption(this.addMenu, localize('aiChat.extensions', "Extensions…"), localize('aiChat.extensionsHint', "Browse tools and integrations for your workspace"), Codicon.extensions, undefined, () => this.runCommand('workbench.view.extensions'));
-		const agentAnchor = dom.append(tools, dom.$('.ai-chat-menu-anchor.ai-chat-agent-anchor'));
-		this.agentButton = this.button(agentAnchor, this.chatService.activeAgent.name, Codicon.chevronDown, () => {
+		this.agentAnchor = dom.append(tools, dom.$('.ai-chat-menu-anchor.ai-chat-agent-anchor'));
+		this.agentButton = this.button(this.agentAnchor, this.chatService.activeAgent.name, Codicon.chevronDown, () => {
 			this.renderAgentMenuOptions();
 			this.toggleMenu(this.agentMenu);
 		});
@@ -436,6 +482,9 @@ export class AIChatView extends ViewPane {
 		dom.append(footer, dom.$('span', undefined, localize('aiChat.newline', "Shift+Enter for a new line")));
 		this.status.textContent = localize('aiChat.ready', "Ready when you are");
 		this.restoreSession();
+		for (const pending of this.chatService.consumePendingExternalAttachments()) {
+			this.addAttachment(pending);
+		}
 	}
 
 	private renderConnection(parent: HTMLElement): void {
@@ -663,23 +712,35 @@ export class AIChatView extends ViewPane {
 
 	private appendMessage(role: 'user' | 'assistant', content: string, attachment?: string, model?: string, turn?: Partial<IAIChatTurn>, running = false): IResponseView {
 		this.welcome.hidden = true;
+		this.welcomeBackdrop.hidden = true;
 		const article = dom.append(this.messages, dom.$(`article.ai-chat-message.ai-chat-message-${role}`));
+		const turnMode: AIChatMode = turn?.mode ?? this.chatService.activeSession.mode;
+		article.dataset.mode = turnMode;
 		const header = dom.append(article, dom.$('.ai-chat-message-header'));
 		let mascot: IAIChatMascotWidget | undefined;
-		const agentId = role === 'assistant' ? (turn?.agentId ?? this.chatService.activeAgent.id) : undefined;
+		const isAgentTurn = role === 'assistant' && turnMode === 'agent';
+		const agentId = isAgentTurn ? (turn?.agentId ?? this.chatService.activeAgent.id) : undefined;
 		if (role === 'user') {
-			dom.append(header, dom.$('span', undefined, localize('aiChat.you', "You")));
-		} else {
+			dom.append(header, dom.$('span.ai-chat-message-author', undefined, localize('aiChat.you', "You")));
+		} else if (isAgentTurn) {
 			const agent = this.chatService.resolveAgent(agentId);
 			const identity = dom.append(header, dom.$('.ai-chat-message-identity'));
 			mascot = this.messageDisposables.add(createAIChatMascot({
 				agent,
-				size: 18,
+				size: 22,
 				state: running ? 'thinking' : 'idle',
 				shadow: false,
 			}));
 			identity.appendChild(mascot.element);
-			const titleText = model ? `${agent.name} · ${model}` : agent.name;
+			const modelLabel = turn?.plannerModel && turn?.workerModel ? `${turn.plannerModel} → ${turn.workerModel}` : model;
+			const titleText = modelLabel ? `${agent.name} · ${modelLabel}` : agent.name;
+			dom.append(identity, dom.$('span.ai-chat-message-author', { dir: 'auto' }, titleText));
+		} else {
+			const identity = dom.append(header, dom.$('.ai-chat-message-identity'));
+			const glyphHost = dom.append(identity, dom.$('span.ai-chat-message-mode-glyph', { 'aria-hidden': 'true' }));
+			glyphHost.appendChild(this.createModeGlyphSvg(glyphHost.ownerDocument, turnMode === 'plan' ? 'plan' : 'chat', 15));
+			const modeText = this.modeLabel(turnMode);
+			const titleText = model ? `${modeText} · ${model}` : modeText;
 			dom.append(identity, dom.$('span.ai-chat-message-author', { dir: 'auto' }, titleText));
 		}
 		const rendered = this.messageDisposables.add(new MutableDisposable<IRenderedMarkdown>());
@@ -695,22 +756,47 @@ export class AIChatView extends ViewPane {
 		const thinkingBlock = dom.append(activityBody, dom.$('.ai-chat-thinking'));
 		dom.append(thinkingBlock, dom.$('.ai-chat-thinking-label', undefined, localize('aiChat.thinkingLabel', "Thinking")));
 		const thinkingBody = dom.append(thinkingBlock, dom.$('pre.ai-chat-thinking-text', { dir: 'auto' }));
+		const planBlock = dom.append(activityBody, dom.$('.ai-chat-plan-block'));
+		const planLabel = dom.append(planBlock, dom.$('.ai-chat-plan-label', undefined, turn?.plannerModel
+			? localize('aiChat.planWithModelLabel', "Plan · {0}", turn.plannerModel)
+			: localize('aiChat.planLabel', "Execution Plan")));
+		const planBody = dom.append(planBlock, dom.$('pre.ai-chat-plan-text', { dir: 'auto' }));
 		const stepsList = dom.append(activityBody, dom.$('.ai-chat-steps'));
 		const steps = (turn?.steps || []).map(step => ({ ...step }));
+		const checklistCard = dom.$('.ai-chat-checklist');
+		checklistCard.hidden = true;
+		const checklistList = dom.append(checklistCard, dom.$('.ai-chat-checklist-items', { role: 'list', 'aria-label': localize('aiChat.taskChecklist', "Agent tasks") }));
+		const questionsHost = dom.$('.ai-chat-questions');
+		questionsHost.hidden = true;
+		const workingLine = dom.$('.ai-chat-working-line');
+		workingLine.hidden = true;
+		const checklist = (turn?.checklist || []).map(item => ({ ...item }));
+		const questions = (turn?.questions || []).map(prompt => ({
+			...prompt,
+			questions: prompt.questions.map(q => ({ ...q, options: q.options.map(opt => ({ ...opt })) })),
+			...(prompt.answers ? { answers: prompt.answers.map(ans => ({ ...ans, selectedOptions: [...ans.selectedOptions] })) } : {}),
+		}));
 		const view: IResponseView = {
 			content,
 			thinking: turn?.thinking || '',
+			plan: turn?.plan || '',
 			thinkingMs: turn?.thinkingMs || 0,
 			durationMs: turn?.durationMs || 0,
 			steps,
+			checklist,
+			questions,
 			usage: turn?.usage,
 			running,
 			thinkingActive: running,
+			planDone: Boolean(turn?.plan && !running),
+			phase: running && turn?.plannerModel ? 'planning' : undefined,
 			startedAt: running ? Date.now() : undefined,
-			expanded: running || Boolean(turn?.thinking || steps.length),
+			expanded: running || Boolean(turn?.thinking || turn?.plan || steps.length),
 			mode: turn?.mode,
 			effort: running ? this.chatService.reasoningEffort : undefined,
 			agentId,
+			plannerModel: turn?.plannerModel,
+			workerModel: turn?.workerModel,
 			mascot,
 			activity,
 			activityToggle,
@@ -722,8 +808,17 @@ export class AIChatView extends ViewPane {
 			activityBody,
 			thinkingBlock,
 			thinkingBody,
+			planBlock,
+			planLabel,
+			planBody,
 			stepsList,
+			checklistCard,
+			checklistList,
+			questionsHost,
+			questionDisposables: this.messageDisposables.add(new DisposableStore()),
+			workingLine,
 			pendingApprovals: new Map(),
+			pendingQuestions: new Map(),
 			model,
 			codeActions: this.messageDisposables.add(new DisposableStore()),
 			body: dom.$('.ai-chat-message-body', { dir: 'auto' }),
@@ -736,7 +831,7 @@ export class AIChatView extends ViewPane {
 			}, true, this.messageDisposables),
 		};
 		this.messageDisposables.add(dom.addDisposableListener(activityToggle, dom.EventType.CLICK, () => {
-			if (!view.thinking && !view.steps.length && !(view.usage?.reasoning && view.usage.reasoning > 0 && !view.running)) { return; }
+			if (!view.thinking && !view.plan && !view.steps.length && !(view.usage?.reasoning && view.usage.reasoning > 0 && !view.running)) { return; }
 			view.hasManualToggle = true;
 			view.expanded = !view.expanded;
 			this.updateActivityHeader(view);
@@ -747,14 +842,21 @@ export class AIChatView extends ViewPane {
 		}
 		if (role === 'assistant') {
 			article.appendChild(activity);
+			article.appendChild(view.checklistCard);
 		} else {
 			activity.hidden = true;
 		}
 		article.appendChild(view.body);
+		if (role === 'assistant') {
+			article.appendChild(view.questionsHost);
+			article.appendChild(view.workingLine);
+		}
 		if (role === 'user') {
 			view.body.textContent = content;
 		} else {
 			this.renderActivityDetails(view);
+			this.renderChecklist(view);
+			this.renderQuestionPrompts(view);
 			this.updateActivityHeader(view);
 			if (content) {
 				this.renderMessage(view);
@@ -780,29 +882,43 @@ export class AIChatView extends ViewPane {
 		}
 	}
 
+	private connectionDisplayName(connection: IAIChatConnection): string {
+		return connection.label?.trim() || connection.model;
+	}
+
 	private async send(): Promise<void> {
 		const prompt = this.input.value.trim();
 		if (!prompt || this.request.value || this.savingConnection || this.applicationDiscovery.value) {
 			return;
 		}
-		if (!this.chatService.connection.model) {
+		const session = this.chatService.activeSession;
+		const mode = session.mode;
+		const isDualModel = mode === 'agent' && this.chatService.dualModelEnabled;
+		const primaryConn = this.chatService.connection;
+		const plannerConn = isDualModel ? this.chatService.plannerConnection : primaryConn;
+		const workerConn = isDualModel ? this.chatService.workerConnection : primaryConn;
+		if (!plannerConn.model || !workerConn.model) {
 			this.toggleConnection(true);
 			this.status.textContent = localize('aiChat.setupFirst', "Connect a model to send your message");
 			return;
 		}
 		this.toggleConnection(false);
 		this.draftScheduler.cancel();
-		const session = this.chatService.activeSession;
+		this.following = true;
+		this.jumpButton.hidden = true;
 		const attachments = [...session.attachments];
-		const mode = session.mode;
 		const approval = session.approval || 'ask';
 		const effort = this.chatService.reasoningEffort;
-		const model = this.chatService.connection.model;
+		const model = isDualModel ? `${plannerConn.model} → ${workerConn.model}` : primaryConn.model;
 		const agent = this.chatService.activeAgent;
 		const userMessage: IAIChatTurn = { role: 'user', content: [prompt, ...attachments.map(attachment => attachment.content)].join('\n\n'), displayContent: prompt, attachments, mode, agentId: agent.id, timestamp: Date.now() };
 		const conversation: IAIChatMessage[] = [...session.messages.filter(message => !message.incomplete).slice(-40), userMessage];
 		this.appendMessage('user', prompt, attachments.map(attachment => attachment.label).join(', '));
-		const response = this.response = this.appendMessage('assistant', '', undefined, model, { mode, agentId: agent.id }, true);
+		const response = this.response = this.appendMessage('assistant', '', undefined, model, {
+			mode,
+			agentId: agent.id,
+			...(isDualModel ? { plannerModel: plannerConn.model, workerModel: workerConn.model } : {}),
+		}, true);
 		const source = new CancellationTokenSource();
 		this.request.value = source;
 		const win = dom.getWindow(this.root);
@@ -819,27 +935,135 @@ export class AIChatView extends ViewPane {
 		session.model = model;
 		session.messages.push(userMessage);
 		this.chatService.saveSession();
+		this.chatService.notifyAttachmentsSent(attachments);
 		this.renderAttachments();
 		this.resizeInput();
+		if (this.following) { this.transcript.scrollTop = this.transcript.scrollHeight; }
 		this.error.hidden = true;
 		this.retryButton.hidden = true;
-		this.status.textContent = localize('aiChat.thinking', "Thinking...");
+		this.status.textContent = isDualModel
+			? localize('aiChat.planningWithModel', "Planning with {0}…", this.connectionDisplayName(plannerConn))
+			: localize('aiChat.thinking', "Thinking...");
+		this.updateControls();
+		await this.executeAgentRequest(response, conversation, mode, approval, effort, model, plannerConn, workerConn, isDualModel, agent, {
+			restoreOnError: { prompt, attachments },
+		});
+	}
+
+	private async resumeAfterProposalAccept(response: IResponseView, proposal: IAIChatProposal): Promise<void> {
+		const session = this.chatService.activeSession;
+		const approval = session.approval || 'ask';
+		if (session.mode !== 'agent' || approval === 'full' || this.request.value) {
+			return;
+		}
+		const isDualModel = this.chatService.dualModelEnabled;
+		const primaryConn = this.chatService.connection;
+		const plannerConn = isDualModel ? this.chatService.plannerConnection : primaryConn;
+		const workerConn = isDualModel ? this.chatService.workerConnection : primaryConn;
+		if (!plannerConn.model || !workerConn.model) {
+			return;
+		}
+		const effort = this.chatService.reasoningEffort;
+		const model = isDualModel ? `${plannerConn.model} → ${workerConn.model}` : primaryConn.model;
+		const agent = this.chatService.activeAgent;
+		const continuationDirective: IAIChatMessage = {
+			role: 'user',
+			content: `Continue executing the remaining Agent tasks after user approval of ${proposal.resource.toString()}: inspect or preview any created/modified HTML or UI file via open_preview when appropriate, verify diagnostics if needed, update plan_tasks marking finished items "done", and concisely summarize what is complete.`,
+		};
+		const conversation: IAIChatMessage[] = [...session.messages.filter(message => !message.incomplete).slice(-40), continuationDirective];
+		const baseDurationMs = response.durationMs || 0;
+		response.running = true;
+		response.thinkingActive = false;
+		response.startedAt = Date.now() - baseDurationMs;
+		this.response = response;
+		this.following = true;
+		this.jumpButton.hidden = true;
+		this.error.hidden = true;
+		this.retryButton.hidden = true;
+		this.status.textContent = isDualModel
+			? localize('aiChat.executingWithModel', "Executing with {0}…", this.connectionDisplayName(workerConn))
+			: localize('aiChat.workingStatus', "Working");
+		this.renderChecklist(response);
+		this.updateActivityHeader(response);
+		this.updateControls();
+		await this.executeAgentRequest(response, conversation, 'agent', approval, effort, model, plannerConn, workerConn, isDualModel, agent, {
+			resumeAgent: true,
+			initialChecklist: response.checklist,
+			targetTurn: response.savedTurn,
+			baseDurationMs,
+		});
+	}
+
+	private async executeAgentRequest(
+		response: IResponseView,
+		conversation: IAIChatMessage[],
+		mode: AIChatMode,
+		approval: AIChatApprovalMode,
+		effort: AIChatEffort,
+		model: string,
+		plannerConn: IAIChatConnection,
+		workerConn: IAIChatConnection,
+		isDualModel: boolean,
+		agent: IAIChatAgentProfile,
+		options?: {
+			resumeAgent?: boolean;
+			initialChecklist?: readonly IAIChatTaskItem[];
+			targetTurn?: IAIChatTurn;
+			baseDurationMs?: number;
+			restoreOnError?: { prompt: string; attachments: readonly IAIChatAttachment[] };
+		},
+	): Promise<void> {
+		const session = this.chatService.activeSession;
+		const source = new CancellationTokenSource();
+		this.request.value = source;
+		const win = dom.getWindow(this.root);
+		const timerId = win.setInterval(() => {
+			if (this.request.value === source && response.running) {
+				this.updateActivityHeader(response);
+			}
+		}, 100);
+		this.activityTimer.value = toDisposable(() => win.clearInterval(timerId));
 		this.updateControls();
 		let actionDenied = false;
+		let hasPendingProposal = false;
 		let autoApproveReadsInTurn = false;
 		const turnStarted = Date.now();
+		const baseDurationMs = options?.baseDurationMs || 0;
+		let targetTurn = options?.targetTurn;
+		const commitAssistantTurn = (fallback?: string, incomplete = false) => {
+			const built = this.buildAssistantTurn(response, model, mode, fallback, incomplete);
+			if (targetTurn) {
+				const idx = session.messages.indexOf(targetTurn);
+				if (idx >= 0) {
+					session.messages[idx] = built;
+				} else {
+					session.messages.push(built);
+				}
+			} else {
+				session.messages.push(built);
+			}
+			targetTurn = built;
+			response.savedTurn = built;
+		};
 		try {
 			await this.chatService.send(conversation, text => {
 				if (this.request.value === source && !source.token.isCancellationRequested) {
 					response.thinkingActive = false;
 					response.content += text;
-					this.status.textContent = localize('aiChat.responding', "Responding...");
+					this.status.textContent = isDualModel
+						? localize('aiChat.executingWithModel', "Executing with {0}…", this.connectionDisplayName(workerConn))
+						: localize('aiChat.responding', "Responding...");
 					if (!this.renderScheduler.isScheduled()) { this.renderScheduler.schedule(); }
 				}
-			}, source.token, mode, (text, proposal) => {
+			}, source.token, mode, async (text, proposal) => {
 				if (this.request.value !== source) { return; }
-				if (proposal) { this.renderProposal(proposal); }
-				else if (text === localize('aiChat.toolNotApproved', "Agent action was not approved; no workspace action was taken.")) {
+				if (proposal) {
+					if (proposal.state === 'pending') { hasPendingProposal = true; }
+					const reviewActions = this.renderProposal(proposal, true, response);
+					if (approval !== 'full') {
+						await this.editorPresence.presentProposal(proposal, agent, false, reviewActions, source.token, this.getActiveMascotElement(response));
+					}
+				} else if (text === localize('aiChat.toolNotApproved', "Agent action was not approved; no workspace action was taken.")) {
 					actionDenied = true;
 					response.content += `\n\n${text}`;
 					this.renderResponse();
@@ -852,10 +1076,69 @@ export class AIChatView extends ViewPane {
 				effort,
 				agentId: agent.id,
 				directory: this.workspaceDirectory,
+				dualModel: isDualModel,
+				resumeAgent: options?.resumeAgent,
+				initialChecklist: options?.initialChecklist,
+				plannerConnection: isDualModel ? plannerConn : undefined,
+				workerConnection: isDualModel ? workerConn : undefined,
 				approveTool: (tool, path, stepId) => this.confirmAgentTool(response, tool, path, stepId, source.token, () => autoApproveReadsInTurn, () => {
 					autoApproveReadsInTurn = true;
 					this.setApproval('approve');
 				}),
+				askQuestions: (prompt, runToken) => this.promptAgentQuestions(response, prompt, runToken),
+				onInspectFile: async (filePath, runToken) => {
+					if (this.request.value !== source || runToken.isCancellationRequested) { return; }
+					const resource = this.chatService.tools.resolveWorkspaceUri(filePath);
+					await this.editorPresence.inspectFile(resource, agent, runToken, this.getActiveMascotElement(response));
+				},
+				beforeAcceptProposal: async (proposal, runToken) => {
+					if (this.request.value !== source || runToken.isCancellationRequested) { return; }
+					await this.editorPresence.presentProposal(proposal, agent, true, undefined, runToken, this.getActiveMascotElement(response));
+				},
+				afterAcceptProposal: async (proposal, runToken) => {
+					if (this.request.value !== source || runToken.isCancellationRequested) { return; }
+					await this.editorPresence.celebrateApplied(proposal, agent, runToken);
+				},
+				onPhaseChange: (phase, phaseModel) => {
+					if (this.request.value !== source || source.token.isCancellationRequested) { return; }
+					response.phase = phase;
+					if (phase === 'planning') {
+						response.mascot?.setState('thinking');
+						this.welcomeMascot.setState('thinking');
+						this.status.textContent = localize('aiChat.planningWithModel', "Planning with {0}…", phaseModel);
+					} else {
+						response.thinkingActive = false;
+						response.mascot?.setState('working');
+						this.welcomeMascot.setState('working');
+						this.status.textContent = localize('aiChat.executingWithModel', "Executing with {0}…", phaseModel);
+					}
+					this.renderChecklist(response);
+					this.updateActivityHeader(response);
+				},
+				onChecklist: items => {
+					if (this.request.value !== source || source.token.isCancellationRequested) { return; }
+					response.checklist = items.map(item => ({ ...item }));
+					this.renderChecklist(response);
+					this.updateActivityHeader(response);
+					if (this.following) { this.transcript.scrollTop = this.transcript.scrollHeight; }
+				},
+				onPlan: text => {
+					if (this.request.value !== source || source.token.isCancellationRequested) { return; }
+					response.thinkingActive = false;
+					response.plan += text;
+					this.renderActivityTextDetails(response);
+					this.updateActivityHeader(response);
+					if (this.following) {
+						response.planBody.scrollTop = response.planBody.scrollHeight;
+						this.transcript.scrollTop = this.transcript.scrollHeight;
+					}
+				},
+				onPlanDone: () => {
+					if (this.request.value !== source) { return; }
+					response.planDone = true;
+					this.renderActivityTextDetails(response);
+					this.updateActivityHeader(response);
+				},
 				onThinking: text => {
 					if (this.request.value !== source || source.token.isCancellationRequested) { return; }
 					response.thinkingActive = true;
@@ -866,8 +1149,10 @@ export class AIChatView extends ViewPane {
 					}
 					response.needThinkingSeparator = false;
 					response.thinking += text;
-					this.status.textContent = localize('aiChat.thinking', "Thinking...");
-					this.renderActivityDetails(response);
+					this.status.textContent = response.phase === 'planning'
+						? localize('aiChat.planningWithModel', "Planning with {0}…", this.connectionDisplayName(plannerConn))
+						: localize('aiChat.thinking', "Thinking...");
+					this.renderActivityTextDetails(response);
 					this.updateActivityHeader(response);
 					if (this.following) {
 						response.thinkingBody.scrollTop = response.thinkingBody.scrollHeight;
@@ -890,46 +1175,66 @@ export class AIChatView extends ViewPane {
 				onStep: stepEvent => {
 					if (this.request.value !== source) { return; }
 					this.applyStepEvent(response, stepEvent);
+					this.renderChecklist(response);
 					const nextMascotState: AIChatMascotState = stepEvent.state === 'running' || stepEvent.state === 'waiting' ? 'working' : 'thinking';
 					response.mascot?.setState(nextMascotState);
 					this.welcomeMascot.setState(nextMascotState);
 				},
 			});
 			if (this.request.value === source) {
-				response.durationMs = Math.max(1, Date.now() - turnStarted);
+				response.durationMs = baseDurationMs + Math.max(1, Date.now() - turnStarted);
 				response.running = false;
 				response.thinkingActive = false;
-				session.messages.push(this.buildAssistantTurn(response, model, mode));
+				if (!hasPendingProposal && response.checklist.length) {
+					response.checklist = response.checklist.map(item => item.status === 'in_progress' ? { ...item, status: 'done' } : item);
+					this.renderChecklist(response);
+				}
+				commitAssistantTurn();
 				await this.chatService.flushSession().catch(error => { if (this.request.value === source) { this.showError(error); } });
 				if (this.request.value === source) {
-					this.status.textContent = actionDenied ? localize('aiChat.toolNotApproved', "Agent action was not approved; no workspace action was taken.") : localize('aiChat.done', "Response complete");
-					this.celebrateTurnFinish(response);
+					this.status.textContent = hasPendingProposal
+						? localize('aiChat.reviewReady', "Change ready for review")
+						: actionDenied
+							? localize('aiChat.toolNotApproved', "Agent action was not approved; no workspace action was taken.")
+							: localize('aiChat.done', "Response complete");
+					if (!hasPendingProposal) {
+						this.celebrateTurnFinish(response);
+					} else {
+						response.mascot?.setState('idle');
+						this.welcomeMascot.setState('idle');
+					}
 				}
 			}
 		} catch (error) {
-			response.durationMs = Math.max(1, Date.now() - turnStarted);
+			response.durationMs = baseDurationMs + Math.max(1, Date.now() - turnStarted);
 			response.running = false;
 			response.thinkingActive = false;
+			if (response.checklist.length) {
+				response.checklist = response.checklist.map(item => item.status === 'in_progress' ? { ...item, status: 'failed' } : item);
+				this.renderChecklist(response);
+			}
 			response.mascot?.setState('idle');
 			this.welcomeMascot.setState('idle');
+			this.editorPresence.clearTransient();
+			this.editorPresence.resetFlightAnchor();
 			if (this.request.value !== source) {
-				session.messages.push(this.buildAssistantTurn(response, model, mode, localize('aiChat.stopped', "Response stopped"), true));
+				commitAssistantTurn(localize('aiChat.stopped', "Response stopped"), true);
 				this.chatService.saveSession();
 				return;
 			}
 			if (source.token.isCancellationRequested || isCancellationError(error)) {
-				session.messages.push(this.buildAssistantTurn(response, model, mode, localize('aiChat.stopped', "Response stopped"), true));
+				commitAssistantTurn(localize('aiChat.stopped', "Response stopped"), true);
 				this.status.textContent = localize('aiChat.stopped', "Response stopped");
 				if (!this.stripToolBlocks(response.content).trim()) {
 					response.body.hidden = false;
 					response.body.textContent = localize('aiChat.stopped', "Response stopped");
 				}
 			} else {
-				session.messages.push(this.buildAssistantTurn(response, model, mode, localize('aiChat.failed', "The response could not be completed."), true));
-				if (!this.input.value.trim()) {
-					this.input.value = prompt;
-					session.attachments = attachments;
-					session.draft = prompt;
+				commitAssistantTurn(localize('aiChat.failed', "The response could not be completed."), true);
+				if (options?.restoreOnError && !this.input.value.trim()) {
+					this.input.value = options.restoreOnError.prompt;
+					session.attachments = [...options.restoreOnError.attachments];
+					session.draft = options.restoreOnError.prompt;
 				}
 				this.renderAttachments();
 				if (!this.stripToolBlocks(response.content).trim()) {
@@ -945,9 +1250,11 @@ export class AIChatView extends ViewPane {
 				this.activityTimer.clear();
 				response.running = false;
 				response.thinkingActive = false;
-				if (!response.durationMs) { response.durationMs = Math.max(1, Date.now() - turnStarted); }
+				if (!response.durationMs) { response.durationMs = baseDurationMs + Math.max(1, Date.now() - turnStarted); }
 				this.renderScheduler.cancel();
 				this.renderActivityDetails(response);
+				this.renderChecklist(response);
+				this.renderQuestionPrompts(response);
 				this.renderResponse();
 				this.request.clear();
 				session.updated = Date.now();
@@ -970,6 +1277,7 @@ export class AIChatView extends ViewPane {
 		this.request.value?.cancel();
 		this.request.clear();
 		this.agentFinishTimeout.clear();
+		this.editorPresence.disposeAllProposals();
 		this.renderScheduler.cancel();
 		this.response = undefined;
 		this.messageDisposables.clear();
@@ -977,6 +1285,7 @@ export class AIChatView extends ViewPane {
 		const session = this.chatService.activeSession;
 		this.following = true;
 		this.welcome.hidden = !!session.messages.length;
+		this.welcomeBackdrop.hidden = this.welcome.hidden;
 		this.welcomeMascot.setState('idle');
 		for (const message of session.messages) {
 			this.appendMessage(message.role, message.displayContent || message.content, message.attachments?.map(attachment => attachment.label).join(', '), message.model, message);
@@ -1000,22 +1309,40 @@ export class AIChatView extends ViewPane {
 		}
 		const busy = !!this.request.value;
 		const connecting = !!this.applicationDiscovery.value || this.savingConnection;
-		const model = this.chatService.connection.model;
+		const session = this.chatService.activeSession;
+		const isAgentMode = session.mode === 'agent';
+		const isDualModel = isAgentMode && this.chatService.dualModelEnabled;
+		const primaryModel = this.chatService.connection.model;
+		const plannerConn = this.chatService.plannerConnection;
+		const workerConn = this.chatService.workerConnection;
+		const hasAnyModel = Boolean(isDualModel ? (plannerConn.model || workerConn.model) : primaryModel);
 		this.updateAgentUI();
-		this.buttonLabels.get(this.providerButton)!.textContent = model || localize('aiChat.connect', "Connect a model");
-		this.providerButton.setAttribute('aria-label', model ? localize('aiChat.currentModel', "Model: {0}. Choose a model.", model) : localize('aiChat.connect', "Connect a model"));
+		if (isDualModel && plannerConn.model && workerConn.model) {
+			const plannerLabel = this.connectionDisplayName(plannerConn);
+			const workerLabel = this.connectionDisplayName(workerConn);
+			this.buttonLabels.get(this.providerButton)!.textContent = `${plannerLabel} → ${workerLabel}`;
+			this.providerButton.dataset.dual = 'true';
+			this.providerButton.setAttribute('aria-label', localize('aiChat.currentDualModels', "Planner: {0}, Worker: {1}. Choose models.", plannerLabel, workerLabel));
+		} else {
+			delete this.providerButton.dataset.dual;
+			this.buttonLabels.get(this.providerButton)!.textContent = primaryModel || localize('aiChat.connect', "Connect a model");
+			this.providerButton.setAttribute('aria-label', primaryModel ? localize('aiChat.currentModel', "Model: {0}. Choose a model.", primaryModel) : localize('aiChat.connect', "Connect a model"));
+		}
 		this.modelMenu.setAttribute('aria-label', localize('aiChat.selectModel', "Choose a model"));
 		this.providerButton.disabled = busy;
 		this.settingsButton.disabled = busy || connecting;
-		this.disconnectButton.disabled = busy || connecting || !model;
+		this.disconnectButton.disabled = busy || connecting || !hasAnyModel;
 		this.attachButton.disabled = busy;
 		this.modeButton.disabled = busy;
 		this.testButton.disabled = busy || connecting || !!this.connectionTest.value;
-		this.buttonLabels.get(this.sessionTitle)!.textContent = this.chatService.activeSession.title;
-		this.sessionTitle.setAttribute('aria-label', localize('aiChat.renameTitle', "Rename conversation: {0}", this.chatService.activeSession.title));
-		this.buttonLabels.get(this.modeButton)!.textContent = this.modeLabel(this.chatService.activeSession.mode);
-		this.modeButton.setAttribute('aria-label', this.modeLabel(this.chatService.activeSession.mode));
-		const session = this.chatService.activeSession;
+		this.buttonLabels.get(this.sessionTitle)!.textContent = session.title;
+		this.sessionTitle.setAttribute('aria-label', localize('aiChat.renameTitle', "Rename conversation: {0}", session.title));
+		this.buttonLabels.get(this.modeButton)!.textContent = this.modeLabel(session.mode);
+		this.modeButton.setAttribute('aria-label', this.modeLabel(session.mode));
+		this.root.dataset.mode = session.mode;
+		this.root.dataset.dualModel = String(isDualModel);
+		this.headingModeDot.dataset.mode = session.mode;
+		this.updateWelcomeModeUI(session.mode);
 		const workspace = this.chatService.tools.workspaceDescription || localize('aiChat.openProject', "Open Project");
 		this.buttonLabels.get(this.workspaceButton)!.textContent = workspace;
 		this.workspaceButton.setAttribute('aria-label', localize('aiChat.projectSetting', "Project: {0}. Open a folder.", workspace));
@@ -1032,8 +1359,10 @@ export class AIChatView extends ViewPane {
 		}
 		const approval = session.approval || 'ask';
 		const effort = this.chatService.reasoningEffort;
-		this.approvalAnchor.hidden = session.mode !== 'agent';
-		if (session.mode !== 'agent') { this.approvalMenu.hidden = true; }
+		this.agentAnchor.hidden = !isAgentMode;
+		if (!isAgentMode) { this.agentMenu.hidden = true; }
+		this.approvalAnchor.hidden = !isAgentMode;
+		if (!isAgentMode) { this.approvalMenu.hidden = true; }
 		this.buttonLabels.get(this.approvalButton)!.textContent = this.approvalLabel(approval);
 		this.approvalButton.dataset.approval = approval;
 		this.approvalButton.setAttribute('aria-label', localize('aiChat.approvalSetting', "Agent approval: {0}", this.approvalLabel(approval)));
@@ -1082,7 +1411,7 @@ export class AIChatView extends ViewPane {
 
 	private addAttachment(attachment: IAIChatAttachment): void {
 		const session = this.chatService.activeSession;
-		session.attachments = [...session.attachments.filter(item => item.uri !== attachment.uri), attachment].slice(-8);
+		session.attachments = [...session.attachments.filter(item => !(item.uri === attachment.uri && item.elementId === attachment.elementId)), attachment].slice(-8);
 		this.chatService.saveSession();
 		this.renderAttachments();
 	}
@@ -1093,10 +1422,25 @@ export class AIChatView extends ViewPane {
 		for (const attachment of this.chatService.activeSession.attachments) {
 			const button = this.button(this.attachmentList, attachment.label, Codicon.close, () => {
 				this.chatService.activeSession.attachments = this.chatService.activeSession.attachments.filter(item => item !== attachment);
+				this.chatService.notifyAttachmentRemoved(attachment);
 				this.chatService.saveSession();
 				this.renderAttachments();
 			}, false, this.attachmentDisposables);
 			button.classList.add('ai-chat-attachment');
+			if (attachment.kind === 'element') {
+				button.setAttribute('data-kind', 'element');
+				const badge = dom.$('span.ai-chat-attachment-badge', { 'aria-hidden': 'true' });
+				badge.classList.add(...ThemeIcon.asClassNameArray(Codicon.comment));
+				button.prepend(badge);
+				if (attachment.detail) {
+					dom.append(button, dom.$('span.ai-chat-attachment-detail', { dir: 'auto' }, attachment.detail));
+				}
+				this.attachmentDisposables.add(this.hoverService.setupManagedHover(
+					getDefaultHoverDelegate('mouse'),
+					button,
+					`${attachment.label}${attachment.detail ? `\n${attachment.detail}` : ''}`,
+				));
+			}
 			button.setAttribute('aria-label', localize('aiChat.removeContext', "Remove {0} from context", attachment.label));
 			button.dir = 'ltr';
 		}
@@ -1210,7 +1554,7 @@ export class AIChatView extends ViewPane {
 		return menu;
 	}
 
-	private addMenuOption(menu: HTMLElement, label: string, description: string, icon: ThemeIcon, value: string | undefined, action: () => void, store: DisposableStore = this._store): HTMLButtonElement {
+	private addMenuOption(menu: HTMLElement, label: string, description: string, icon: ThemeIcon, value: string | undefined, action: () => void, store: DisposableStore = this._store, keepOpen = false): HTMLButtonElement {
 		const option = dom.append(menu, dom.$('button.ai-chat-menu-option', { type: 'button', role: value ? 'menuitemradio' : 'menuitem', 'aria-checked': value ? 'false' : undefined })) as HTMLButtonElement;
 		if (value) { option.dataset.value = value; }
 		const glyph = dom.append(option, dom.$('span.ai-chat-menu-icon', { 'aria-hidden': 'true' }));
@@ -1223,11 +1567,28 @@ export class AIChatView extends ViewPane {
 		this.menuOptions.get(menu)!.push(option);
 		store.add(dom.addDisposableListener(option, dom.EventType.CLICK, () => {
 			if (option.disabled) { return; }
-			this.menuTriggers.get(menu)!.focus();
-			this.closeMenus();
+			if (!keepOpen) {
+				this.menuTriggers.get(menu)!.focus();
+				this.closeMenus();
+			}
 			action();
 		}));
 		return option;
+	}
+
+	private positionMenu(menu: HTMLElement): void {
+		const trigger = this.menuTriggers.get(menu);
+		if (!trigger || menu.hidden) { return; }
+		const root = this.root.getBoundingClientRect();
+		const anchor = trigger.getBoundingClientRect();
+		const gap = 8;
+		menu.style.maxWidth = `${Math.max(0, root.width - gap * 2)}px`;
+		menu.style.maxHeight = `${Math.max(0, Math.max(anchor.top - root.top, root.bottom - anchor.bottom) - gap * 2)}px`;
+		const size = menu.getBoundingClientRect();
+		const left = Math.max(gap, Math.min(anchor.left - root.left, root.width - size.width - gap));
+		const below = menu.classList.contains('ai-chat-popover-below') && root.bottom - anchor.bottom > size.height + gap || anchor.top - root.top < size.height + gap;
+		menu.style.left = `${left}px`;
+		menu.style.top = `${below ? anchor.bottom - root.top + gap : anchor.top - root.top - size.height - gap}px`;
 	}
 
 	private toggleMenu(menu: HTMLElement): void {
@@ -1238,16 +1599,7 @@ export class AIChatView extends ViewPane {
 			if (trigger.disabled || !trigger.checkVisibility()) { return; }
 			menu.hidden = false;
 			trigger.setAttribute('aria-expanded', 'true');
-			const root = this.root.getBoundingClientRect();
-			const anchor = trigger.getBoundingClientRect();
-			const gap = 8;
-			menu.style.maxWidth = `${Math.max(0, root.width - gap * 2)}px`;
-			menu.style.maxHeight = `${Math.max(0, Math.max(anchor.top - root.top, root.bottom - anchor.bottom) - gap * 2)}px`;
-			const size = menu.getBoundingClientRect();
-			const left = Math.max(gap, Math.min(anchor.left - root.left, root.width - size.width - gap));
-			const below = menu.classList.contains('ai-chat-popover-below') && root.bottom - anchor.bottom > size.height + gap || anchor.top - root.top < size.height + gap;
-			menu.style.left = `${left}px`;
-			menu.style.top = `${below ? anchor.bottom - root.top + gap : anchor.top - root.top - size.height - gap}px`;
+			this.positionMenu(menu);
 			const options = this.menuOptions.get(menu)!.filter(option => !option.disabled);
 			(options.find(option => option.classList.contains('checked')) || options[0])?.focus();
 		}
@@ -1325,6 +1677,49 @@ export class AIChatView extends ViewPane {
 		});
 	}
 
+	private async promptAgentQuestions(
+		view: IResponseView,
+		prompt: IAIChatQuestionPrompt,
+		token: CancellationToken,
+	): Promise<IAIChatQuestionPrompt> {
+		const storedPrompt: IAIChatQuestionPrompt = {
+			id: prompt.id,
+			...(prompt.title ? { title: prompt.title } : {}),
+			questions: prompt.questions.map(q => ({ ...q, options: q.options.map(opt => ({ ...opt })) })),
+			status: 'pending',
+		};
+		view.questions.push(storedPrompt);
+		if (token.isCancellationRequested) {
+			storedPrompt.status = 'cancelled';
+			this.renderQuestionPrompts(view);
+			return storedPrompt;
+		}
+		return await new Promise<IAIChatQuestionPrompt>(resolve => {
+			let settled = false;
+			const finish = (status: IAIChatQuestionPrompt['status'], answers?: readonly IAIChatQuestionAnswer[]) => {
+				if (settled) { return; }
+				settled = true;
+				view.pendingQuestions.delete(storedPrompt.id);
+				listener.dispose();
+				storedPrompt.status = status;
+				if (answers?.length) {
+					storedPrompt.answers = answers.map(ans => ({ ...ans, selectedOptions: [...ans.selectedOptions] }));
+				}
+				this.renderQuestionPrompts(view);
+				this.updateActivityHeader(view);
+				resolve(storedPrompt);
+			};
+			const listener = token.onCancellationRequested(() => finish('cancelled'));
+			view.pendingQuestions.set(storedPrompt.id, finish);
+			view.mascot?.setState('idle');
+			this.welcomeMascot.setState('idle');
+			this.status.textContent = localize('aiChat.waitingAnswer', "Waiting for your answer…");
+			this.renderQuestionPrompts(view);
+			this.updateActivityHeader(view);
+			if (this.following) { this.transcript.scrollTop = this.transcript.scrollHeight; }
+		});
+	}
+
 	private async pickModel(): Promise<void> {
 		if (!this.modelMenu.hidden) { this.closeMenus(); return; }
 		if (this.request.value || this.applicationDiscovery.value) { return; }
@@ -1338,24 +1733,147 @@ export class AIChatView extends ViewPane {
 			finally { this.applicationDiscovery.clear(); this.updateControls(); }
 			if (source.token.isCancellationRequested) { return; }
 		}
+		this.renderModelMenuContents();
+		this.toggleMenu(this.modelMenu);
+	}
+
+	private renderModelMenuContents(focusTarget?: 'toggle' | 'plannerTab' | 'workerTab' | string): void {
 		this.modelMenuDisposables.clear();
 		dom.clearNode(this.modelMenu);
 		this.menuOptions.set(this.modelMenu, []);
+
+		const session = this.chatService.activeSession;
+		const isAgentMode = session.mode === 'agent';
+		const isDualModel = isAgentMode && this.chatService.dualModelEnabled;
 		const current = this.chatService.connection;
+		const plannerConn = this.chatService.plannerConnection;
+		const workerConn = this.chatService.workerConnection;
 		const connections = [...this.chatService.connections];
-		if (current.model && !connections.some(connection => connection.model === current.model && connection.endpoint === current.endpoint && connection.providerID === current.providerID && connection.application === current.application)) { connections.unshift(current); }
+		for (const conn of [current, ...(isDualModel ? [plannerConn, workerConn] : [])]) {
+			if (conn.model && !connections.some(item => connectionsMatch(item, conn))) {
+				connections.unshift(conn);
+			}
+		}
+
+		let toggleButton: HTMLButtonElement | undefined;
+		let plannerTabButton: HTMLButtonElement | undefined;
+		let workerTabButton: HTMLButtonElement | undefined;
+
+		if (isAgentMode) {
+			const dualSection = dom.append(this.modelMenu, dom.$('.ai-chat-dual-section'));
+			toggleButton = dom.append(dualSection, dom.$('button.ai-chat-dual-toggle', {
+				type: 'button',
+				role: 'switch',
+				'aria-checked': String(isDualModel),
+			})) as HTMLButtonElement;
+			toggleButton.classList.toggle('active', isDualModel);
+			const toggleIcon = dom.append(toggleButton, dom.$('span.ai-chat-menu-icon', { 'aria-hidden': 'true' }));
+			toggleIcon.classList.add(...ThemeIcon.asClassNameArray(Codicon.layers));
+			const toggleCopy = dom.append(toggleButton, dom.$('span.ai-chat-menu-copy'));
+			dom.append(toggleCopy, dom.$('span.ai-chat-menu-label', undefined, localize('aiChat.dualModelToggle', "Dual-Model (Planner + Worker)")));
+			dom.append(toggleCopy, dom.$('span.ai-chat-menu-description', undefined, localize('aiChat.dualModelToggleHint', "Strong model plans · Lighter model executes")));
+			const pill = dom.append(toggleButton, dom.$('span.ai-chat-dual-pill', undefined, isDualModel ? localize('aiChat.on', "On") : localize('aiChat.off', "Off")));
+			pill.setAttribute('aria-hidden', 'true');
+			this.menuOptions.get(this.modelMenu)!.push(toggleButton);
+			this.modelMenuDisposables.add(dom.addDisposableListener(toggleButton, dom.EventType.CLICK, () => {
+				void this.toggleDualModel(!isDualModel);
+			}));
+
+			if (isDualModel) {
+				const roleTabs = dom.append(dualSection, dom.$('.ai-chat-role-tabs', { role: 'tablist', 'aria-label': localize('aiChat.dualModelRoles', "Select model role") }));
+				const makeRoleTab = (role: 'planner' | 'worker', title: string, icon: ThemeIcon, activeConn: IAIChatConnection) => {
+					const selected = this.modelRoleTab === role;
+					const tab = dom.append(roleTabs, dom.$('button.ai-chat-role-tab', {
+						type: 'button',
+						role: 'tab',
+						'aria-selected': String(selected),
+						'data-role': role,
+					})) as HTMLButtonElement;
+					tab.classList.toggle('active', selected);
+					const head = dom.append(tab, dom.$('span.ai-chat-role-tab-head'));
+					const glyph = dom.append(head, dom.$('span.ai-chat-role-tab-icon', { 'aria-hidden': 'true' }));
+					glyph.classList.add(...ThemeIcon.asClassNameArray(icon));
+					dom.append(head, dom.$('span.ai-chat-role-tab-title', undefined, title));
+					const modelName = activeConn.model ? this.connectionDisplayName(activeConn) : localize('aiChat.unsetModel', "Select…");
+					dom.append(tab, dom.$('span.ai-chat-role-tab-model', { title: modelName }, modelName));
+					this.menuOptions.get(this.modelMenu)!.push(tab);
+					this.modelMenuDisposables.add(dom.addDisposableListener(tab, dom.EventType.CLICK, () => {
+						if (this.modelRoleTab === role) { return; }
+						this.modelRoleTab = role;
+						this.renderModelMenuContents(role === 'planner' ? 'plannerTab' : 'workerTab');
+					}));
+					return tab;
+				};
+				plannerTabButton = makeRoleTab('planner', localize('aiChat.plannerRole', "Planner"), Codicon.lightbulb, plannerConn);
+				workerTabButton = makeRoleTab('worker', localize('aiChat.workerRole', "Worker"), Codicon.tools, workerConn);
+			}
+			dom.append(this.modelMenu, dom.$('.ai-chat-menu-separator'));
+		}
+
+		const activeTargetConn = isDualModel
+			? (this.modelRoleTab === 'planner' ? plannerConn : workerConn)
+			: current;
+
+		let selectedOptionToFocus: HTMLButtonElement | undefined;
 		for (const [index, connection] of connections.entries()) {
-			const option = this.addMenuOption(this.modelMenu, connection.label || connection.model, connection.application === 'opencode' ? `${connection.providerID} · OpenCode` : connection.endpoint, Codicon.hubot, String(index), () => {
-				void this.selectModel(connection);
-			}, this.modelMenuDisposables);
-			const selected = connection.model === current.model && connection.endpoint === current.endpoint && connection.providerID === current.providerID && connection.application === current.application;
+			const baseDesc = connection.application === 'opencode' ? `${connection.providerID} · OpenCode` : connection.endpoint;
+			const roleTags: string[] = [];
+			if (isDualModel) {
+				if (connectionsMatch(connection, plannerConn)) { roleTags.push(localize('aiChat.plannerBadge', "Planner")); }
+				if (connectionsMatch(connection, workerConn)) { roleTags.push(localize('aiChat.workerBadge', "Worker")); }
+			}
+			const description = roleTags.length ? `${roleTags.join(' + ')} · ${baseDesc}` : baseDesc;
+			const option = this.addMenuOption(this.modelMenu, connection.label || connection.model, description, Codicon.hubot, String(index), () => {
+				if (isDualModel) {
+					void this.selectRoleModel(this.modelRoleTab, connection, String(index));
+				} else {
+					void this.selectModel(connection);
+				}
+			}, this.modelMenuDisposables, isDualModel);
+			const selected = connectionsMatch(connection, activeTargetConn);
 			option.classList.toggle('checked', selected);
 			option.setAttribute('aria-checked', String(selected));
+			if (focusTarget === String(index)) { selectedOptionToFocus = option; }
 		}
+
 		this.addMenuOption(this.modelMenu, localize('aiChat.connectApp', "Connect an App…"), localize('aiChat.connectAppHint', "Use models from OpenCode, Ollama, or LM Studio"), Codicon.plug, undefined, () => { void this.connectApplication(); }, this.modelMenuDisposables);
 		this.addMenuOption(this.modelMenu, localize('aiChat.addModel', "Connect Another Model…"), localize('aiChat.addModelHint', "Add your provider, endpoint, and model"), Codicon.add, undefined, () => this.toggleConnection(true), this.modelMenuDisposables);
 		this.addMenuOption(this.modelMenu, localize('aiChat.settings', "Model Settings"), localize('aiChat.settingsHint', "Configure the model connection"), Codicon.settingsGear, undefined, () => this.toggleConnection(true), this.modelMenuDisposables);
-		this.toggleMenu(this.modelMenu);
+
+		if (!this.modelMenu.hidden) {
+			this.positionMenu(this.modelMenu);
+			if (focusTarget === 'toggle') { toggleButton?.focus(); }
+			else if (focusTarget === 'plannerTab') { plannerTabButton?.focus(); }
+			else if (focusTarget === 'workerTab') { workerTabButton?.focus(); }
+			else if (selectedOptionToFocus) { selectedOptionToFocus.focus(); }
+		}
+	}
+
+	private async toggleDualModel(enabled: boolean): Promise<void> {
+		if (this.request.value) { return; }
+		try {
+			await this.chatService.setDualModelEnabled(enabled);
+		} catch (error) { this.showError(error); }
+		finally {
+			this.updateControls();
+			if (!this.modelMenu.hidden) {
+				this.renderModelMenuContents('toggle');
+			}
+		}
+	}
+
+	private async selectRoleModel(role: 'planner' | 'worker', connection: IAIChatConnection, optionKey: string): Promise<void> {
+		if (this.request.value) { return; }
+		try {
+			await this.chatService.selectRoleConnection(role, connection);
+			this.chatService.saveSession();
+		} catch (error) { this.showError(error); }
+		finally {
+			this.updateControls();
+			if (!this.modelMenu.hidden) {
+				this.renderModelMenuContents(optionKey);
+			}
+		}
 	}
 
 	private async selectModel(connection: IAIChatConnection): Promise<void> {
@@ -1396,9 +1914,17 @@ export class AIChatView extends ViewPane {
 				label: connection.label || connection.model, description: connection.providerID || selected.label, detail: connection.model, connection,
 			})), { placeHolder: localize('aiChat.chooseAppModel', "Choose a model from {0}", selected.label), matchOnDescription: true, matchOnDetail: true }, source.token);
 			if (!model || source.token.isCancellationRequested) { this.status.textContent = localize('aiChat.ready', "Ready when you are"); return; }
-			await this.chatService.selectConnection(model.connection);
-			this.chatService.activeSession.model = model.connection.model;
-			this.chatService.saveSession();
+			if (this.chatService.activeSession.mode === 'agent' && this.chatService.dualModelEnabled) {
+				if (!this.chatService.connection.model) {
+					await this.chatService.selectConnection(model.connection);
+				}
+				await this.chatService.selectRoleConnection(this.modelRoleTab, model.connection);
+				this.chatService.saveSession();
+			} else {
+				await this.chatService.selectConnection(model.connection);
+				this.chatService.activeSession.model = model.connection.model;
+				this.chatService.saveSession();
+			}
 			this.toggleConnection(false);
 			this.updateControls();
 			this.status.textContent = localize('aiChat.appConnected', "Connected to {0} · {1}", selected.label, model.label);
@@ -1492,7 +2018,7 @@ export class AIChatView extends ViewPane {
 	}
 
 	private stripToolBlocks(content: string): string {
-		return content.replace(/^[ \t]*```ide-tool[^\S\r\n]*\r?\n[\s\S]*?(?:^[ \t]*```[^\S\r\n]*$|$(?![\s\S]))/gm, '').replace(/\n{3,}/g, '\n\n');
+		return stripAIChatToolBlocks(content);
 	}
 
 	private renderMessage(view: IResponseView): void {
@@ -1526,6 +2052,17 @@ export class AIChatView extends ViewPane {
 			role: 'assistant',
 			content: view.content || fallback || '',
 			model,
+			...(view.plannerModel ? { plannerModel: view.plannerModel } : {}),
+			...(view.workerModel ? { workerModel: view.workerModel } : {}),
+			...(view.plan ? { plan: view.plan } : {}),
+			...(view.checklist.length ? { checklist: view.checklist.map(item => ({ ...item })) } : {}),
+			...(view.questions.length ? {
+				questions: view.questions.map(item => ({
+					...item,
+					questions: item.questions.map(q => ({ ...q, options: q.options.map(opt => ({ ...opt })) })),
+					...(item.answers ? { answers: item.answers.map(ans => ({ ...ans, selectedOptions: [...ans.selectedOptions] })) } : {}),
+				})),
+			} : {}),
 			mode,
 			...(view.agentId ? { agentId: view.agentId } : {}),
 			timestamp: Date.now(),
@@ -1701,8 +2238,13 @@ export class AIChatView extends ViewPane {
 		};
 		addStat(localize('aiChat.ctxSession', "Session"), session.title, 'auto');
 		addStat(localize('aiChat.ctxMessages', "Messages"), String(stats.userMessages + stats.assistantMessages));
-		addStat(localize('aiChat.ctxProvider', "Provider"), providerName || '—');
-		addStat(localize('aiChat.ctxModel', "Model"), session.model || connection.model || '—');
+		if (session.mode === 'agent' && this.chatService.dualModelEnabled) {
+			addStat(localize('aiChat.ctxPlannerModel', "Planner Model"), this.connectionDisplayName(this.chatService.plannerConnection) || '—');
+			addStat(localize('aiChat.ctxWorkerModel', "Worker Model"), this.connectionDisplayName(this.chatService.workerConnection) || '—');
+		} else {
+			addStat(localize('aiChat.ctxProvider', "Provider"), providerName || '—');
+			addStat(localize('aiChat.ctxModel', "Model"), session.model || connection.model || '—');
+		}
 		addStat(localize('aiChat.ctxLimit', "Context Limit"), stats.contextLimit ? stats.contextLimit.toLocaleString() : '—');
 		addStat(localize('aiChat.ctxTotalTokens', "Total Tokens"), stats.total.toLocaleString());
 		addStat(localize('aiChat.ctxUsage', "Usage"), stats.usagePercent !== undefined ? `${stats.usagePercent}%` : '—');
@@ -1788,40 +2330,67 @@ export class AIChatView extends ViewPane {
 
 	private updateActivityHeader(view: IResponseView): void {
 		const hasThinkingText = Boolean(view.thinking.trim()) || Boolean(!view.running && view.usage?.reasoning && view.usage.reasoning > 0);
-		const hasDetails = hasThinkingText || view.steps.length > 0;
+		const hasPlanText = Boolean(view.plan.trim());
+		const hasDetails = hasThinkingText || hasPlanText || view.steps.length > 0;
 		const visible = Boolean(view.running || hasDetails || view.thinkingMs > 0 || view.durationMs > 0 || view.usage);
 		view.activity.hidden = !visible;
 		if (!visible) { return; }
 
 		const elapsed = view.running && view.startedAt ? Math.max(0, Date.now() - view.startedAt) : view.durationMs;
-		const hasWaiting = view.steps.some(step => step.state === 'waiting');
-		const hasRunningStep = view.steps.some(step => step.state === 'running');
+		const hasQuestionWaiting = view.steps.some(step => step.state === 'waiting' && step.tool === 'ask_question');
+		const hasWaiting = view.steps.some(step => step.state === 'waiting' && step.tool !== 'ask_question');
+		const hasRunningStep = view.steps.some(step => step.state === 'running' && step.tool !== 'plan');
+		const isPlanningPhase = Boolean(view.running && view.phase === 'planning' && !hasRunningStep);
 		const hasFailure = view.steps.some(step => step.state === 'error' || step.state === 'denied');
+		const toolSteps = view.steps.filter(step => step.tool !== 'plan');
 		const icon = view.running
 			? Codicon.loading
-			: hasFailure ? Codicon.warning : view.steps.length ? Codicon.check : Codicon.lightbulb;
+			: hasFailure ? Codicon.warning : view.steps.length || hasPlanText || view.checklist.length ? Codicon.check : Codicon.lightbulb;
 		view.activityStatusIcon.className = `ai-chat-activity-status ${ThemeIcon.asClassName(icon)}${view.running ? ' codicon-modifier-spin' : ''}`;
 
 		if (view.running) {
-			view.activityPrimary.textContent = hasWaiting
-				? localize('aiChat.activityWaiting', "Waiting for approval · {0}", this.formatDuration(elapsed))
-				: hasRunningStep
-					? localize('aiChat.activityWorking', "Working · {0}", this.formatDuration(elapsed))
-					: view.thinkingActive || !this.stripToolBlocks(view.content).trim()
-						? localize('aiChat.activityThinking', "Thinking · {0}", this.formatDuration(elapsed))
-						: localize('aiChat.activityResponding', "Responding · {0}", this.formatDuration(elapsed));
+			view.activityPrimary.textContent = hasQuestionWaiting
+				? localize('aiChat.activityWaitingAnswer', "Waiting for your answer · {0}", this.formatDuration(elapsed))
+				: hasWaiting
+					? localize('aiChat.activityWaiting', "Waiting for approval · {0}", this.formatDuration(elapsed))
+					: isPlanningPhase
+						? localize('aiChat.activityPlanning', "Planning · {0}", this.formatDuration(elapsed))
+						: hasRunningStep
+							? localize('aiChat.activityWorking', "Working · {0}", this.formatDuration(elapsed))
+							: view.thinkingActive || !this.stripToolBlocks(view.content).trim()
+								? localize('aiChat.activityThinking', "Thinking · {0}", this.formatDuration(elapsed))
+								: localize('aiChat.activityResponding', "Responding · {0}", this.formatDuration(elapsed));
+		} else if (toolSteps.length > 0 && !(view.plannerModel && view.workerModel)) {
+			view.activityPrimary.textContent = localize('aiChat.workedFor', "Worked for {0}", this.formatDuration(elapsed));
 		} else {
 			const thoughtMs = view.thinkingMs || elapsed;
-			view.activityPrimary.textContent = localize('aiChat.thoughtFor', "Thought for {0}", this.formatDuration(thoughtMs));
+			view.activityPrimary.textContent = view.plannerModel && view.workerModel
+				? localize('aiChat.plannedAndExecuted', "Planned & executed · {0}", this.formatDuration(elapsed))
+				: localize('aiChat.thoughtFor', "Thought for {0}", this.formatDuration(thoughtMs));
 		}
 
 		const meta: string[] = [];
 		const thoughtDuration = view.thinkingMs || elapsed;
-		if (!view.running && elapsed > thoughtDuration + 400) {
+		if (!view.running && elapsed > thoughtDuration + 400 && !(view.plannerModel && view.workerModel) && toolSteps.length === 0) {
 			meta.push(localize('aiChat.totalDuration', "Total {0}", this.formatDuration(elapsed)));
 		}
-		if (view.steps.length) {
-			meta.push(view.steps.length === 1 ? localize('aiChat.oneStep', "1 step") : localize('aiChat.manySteps', "{0} steps", view.steps.length));
+		if (view.plannerModel && view.workerModel) {
+			meta.push(`${view.plannerModel} → ${view.workerModel}`);
+		}
+		if (toolSteps.length) {
+			const seenNames: string[] = [];
+			for (const step of toolSteps) {
+				const shortName = this.shortToolName(step.tool);
+				if (!seenNames.includes(shortName)) { seenNames.push(shortName); }
+			}
+			const toolSummaryNames = seenNames.slice(0, 4).join(', ');
+			meta.push(!view.running
+				? (toolSteps.length === 1
+					? localize('aiChat.usedOneTool', "Used 1 tool ({0})", toolSummaryNames)
+					: localize('aiChat.usedManyTools', "Used {0} tools ({1})", toolSteps.length, toolSummaryNames))
+				: (toolSteps.length === 1
+					? localize('aiChat.oneStep', "1 step")
+					: localize('aiChat.manySteps', "{0} steps", toolSteps.length)));
 		}
 		if (view.usage?.reasoning) {
 			meta.push(localize('aiChat.reasoningTokens', "{0} reasoning", this.formatCount(view.usage.reasoning)));
@@ -1849,7 +2418,272 @@ export class AIChatView extends ViewPane {
 		view.activityChevron.className = `ai-chat-activity-chevron ${ThemeIcon.asClassName(view.expanded ? Codicon.chevronDown : Codicon.chevronRight)}`;
 	}
 
-	private renderActivityDetails(view: IResponseView): void {
+	private renderChecklist(view: IResponseView): void {
+		dom.clearNode(view.checklistList);
+		if (!view.checklist.length) {
+			view.checklistCard.hidden = true;
+		} else {
+			view.checklistCard.hidden = false;
+			for (const item of view.checklist) {
+				const status = !view.running && item.status === 'in_progress' ? 'pending' : item.status;
+				const row = dom.append(view.checklistList, dom.$('.ai-chat-checklist-item', { role: 'listitem', 'data-status': status }));
+				const indicator = dom.append(row, dom.$('span.ai-chat-checklist-indicator', { 'aria-hidden': 'true' }));
+				if (status === 'in_progress') {
+					const dots = dom.append(indicator, dom.$('span.ai-chat-checklist-dots'));
+					for (let i = 0; i < 4; i++) {
+						dom.append(dots, dom.$('span.ai-chat-checklist-dot'));
+					}
+				} else if (status === 'done') {
+					indicator.classList.add(...ThemeIcon.asClassNameArray(Codicon.pass));
+				} else if (status === 'failed') {
+					indicator.classList.add(...ThemeIcon.asClassNameArray(Codicon.error));
+				} else if (status === 'skipped') {
+					indicator.classList.add(...ThemeIcon.asClassNameArray(Codicon.circleSlash));
+				} else {
+					indicator.classList.add(...ThemeIcon.asClassNameArray(Codicon.circleLargeOutline));
+				}
+				dom.append(row, dom.$('span.ai-chat-checklist-title', { dir: 'auto' }, item.title));
+			}
+		}
+
+		const showWorking = Boolean(view.running && (view.checklist.length > 0 || view.phase || view.steps.some(step => step.state === 'running')));
+		view.workingLine.hidden = !showWorking;
+		dom.clearNode(view.workingLine);
+		if (showWorking) {
+			dom.append(view.workingLine, dom.$('span.ai-chat-working-pulse', undefined, localize('aiChat.workingStatus', "Working")));
+		}
+	}
+
+	private renderQuestionPrompts(view: IResponseView): void {
+		view.questionDisposables.clear();
+		dom.clearNode(view.questionsHost);
+		if (!view.questions.length) {
+			view.questionsHost.hidden = true;
+			return;
+		}
+		view.questionsHost.hidden = false;
+
+		for (const prompt of view.questions) {
+			const card = dom.append(view.questionsHost, dom.$('.ai-chat-question-card', { 'data-status': prompt.status }));
+			const cardHeader = dom.append(card, dom.$('.ai-chat-question-header'));
+			const titleWrap = dom.append(cardHeader, dom.$('.ai-chat-question-title-wrap'));
+			const icon = dom.append(titleWrap, dom.$('span.ai-chat-question-icon', { 'aria-hidden': 'true' }));
+			icon.classList.add(...ThemeIcon.asClassNameArray(Codicon.comment));
+			const defaultTitle = prompt.questions.length > 1
+				? localize('aiChat.quickQuestionsPlural', "Quick questions")
+				: localize('aiChat.quickQuestionSingular', "Clarifying question");
+			dom.append(titleWrap, dom.$('span.ai-chat-question-card-title', { dir: 'auto' }, prompt.title || defaultTitle));
+
+			const resolver = prompt.status === 'pending' ? view.pendingQuestions.get(prompt.id) : undefined;
+			if (resolver) {
+				if (prompt.questions.length > 1) {
+					dom.append(cardHeader, dom.$('span.ai-chat-question-badge', undefined, localize('aiChat.questionCountBadge', "{0} questions", prompt.questions.length)));
+				}
+				const form = dom.append(card, dom.$('.ai-chat-question-form'));
+				const states: {
+					item: IAIChatQuestionPrompt['questions'][number];
+					selected: Set<string>;
+					customActive: boolean;
+					customValue: string;
+					optionButtons: Map<string, HTMLButtonElement>;
+					customRow: HTMLElement;
+					customToggle: HTMLButtonElement;
+					customInput: HTMLInputElement;
+				}[] = [];
+
+				const actionsRow = dom.$('.ai-chat-question-actions');
+				const isReady = () => states.every(state => state.selected.size > 0 || (state.customActive && state.customValue.trim().length > 0));
+				const buildAnswers = (): IAIChatQuestionAnswer[] => states.map(state => ({
+					questionId: state.item.id,
+					question: state.item.question,
+					selectedOptions: [...state.selected],
+					...(state.customActive && state.customValue.trim() ? { customAnswer: state.customValue.trim() } : {}),
+				}));
+				const submitAnswers = () => {
+					if (!isReady()) { return; }
+					resolver('answered', buildAnswers());
+				};
+				this.button(actionsRow, localize('aiChat.questionSkip', "Skip"), undefined, () => resolver('skipped'), false, view.questionDisposables);
+				const submitButton = this.button(actionsRow, localize('aiChat.questionSubmit', "Submit Answer"), Codicon.check, submitAnswers, false, view.questionDisposables);
+				submitButton.classList.add('ai-chat-primary');
+				const syncCard = () => {
+					for (const state of states) {
+						for (const [label, btn] of state.optionButtons) {
+							const active = state.selected.has(label);
+							btn.classList.toggle('selected', active);
+							btn.setAttribute('aria-checked', String(active));
+						}
+						const hasCustom = state.customActive;
+						state.customRow.classList.toggle('selected', hasCustom);
+						state.customToggle.setAttribute('aria-checked', String(hasCustom));
+					}
+					submitButton.disabled = !isReady();
+				};
+
+				for (const [index, q] of prompt.questions.entries()) {
+					const block = dom.append(form, dom.$('.ai-chat-question-item'));
+					const promptRow = dom.append(block, dom.$('.ai-chat-question-prompt-row'));
+					const promptLabel = prompt.questions.length > 1 ? `${index + 1}. ${q.question}` : q.question;
+					dom.append(promptRow, dom.$('.ai-chat-question-prompt', { dir: 'auto' }, promptLabel));
+					if (q.multiSelect) {
+						dom.append(promptRow, dom.$('span.ai-chat-question-hint', undefined, localize('aiChat.multiSelectHint', "Select one or more")));
+					}
+
+					const optionButtons = new Map<string, HTMLButtonElement>();
+					const optionsList = dom.append(block, dom.$('.ai-chat-question-options', {
+						role: q.multiSelect ? 'group' : 'radiogroup',
+						'aria-label': q.question,
+					}));
+					const indicatorClass = q.multiSelect ? 'square' : 'round';
+
+					const stateEntry = {
+						item: q,
+						selected: new Set<string>(),
+						customActive: false,
+						customValue: '',
+						optionButtons,
+						customRow: undefined! as HTMLElement,
+						customToggle: undefined! as HTMLButtonElement,
+						customInput: undefined! as HTMLInputElement,
+					};
+
+					for (const opt of q.options) {
+						const optionBtn = dom.append(optionsList, dom.$('button.ai-chat-question-option', {
+							type: 'button',
+							role: q.multiSelect ? 'checkbox' : 'radio',
+							'aria-checked': 'false',
+							'data-recommended': opt.recommended ? 'true' : 'false',
+						})) as HTMLButtonElement;
+						const indicator = dom.append(optionBtn, dom.$(`span.ai-chat-question-check.${indicatorClass}`, { 'aria-hidden': 'true' }));
+						const checkGlyph = dom.append(indicator, dom.$('span'));
+						checkGlyph.classList.add(...ThemeIcon.asClassNameArray(Codicon.check));
+
+						const body = dom.append(optionBtn, dom.$('span.ai-chat-question-option-body'));
+						const topLine = dom.append(body, dom.$('span.ai-chat-question-option-top'));
+						dom.append(topLine, dom.$('span.ai-chat-question-option-label', { dir: 'auto' }, opt.label));
+						if (opt.recommended) {
+							const recBadge = dom.append(topLine, dom.$('span.ai-chat-question-recommended'));
+							const recIcon = dom.append(recBadge, dom.$('span', { 'aria-hidden': 'true' }));
+							recIcon.classList.add(...ThemeIcon.asClassNameArray(Codicon.lightbulb));
+							dom.append(recBadge, dom.$('span', undefined, localize('aiChat.recommendedBadge', "Recommended")));
+						}
+						if (opt.description) {
+							dom.append(body, dom.$('span.ai-chat-question-option-desc', { dir: 'auto' }, opt.description));
+						}
+						optionButtons.set(opt.label, optionBtn);
+						view.questionDisposables.add(dom.addDisposableListener(optionBtn, dom.EventType.CLICK, () => {
+							if (q.multiSelect) {
+								if (stateEntry.selected.has(opt.label)) {
+									stateEntry.selected.delete(opt.label);
+								} else {
+									stateEntry.selected.add(opt.label);
+								}
+							} else {
+								stateEntry.selected.clear();
+								stateEntry.selected.add(opt.label);
+								stateEntry.customActive = false;
+							}
+							syncCard();
+						}));
+					}
+
+					const customRow = dom.append(optionsList, dom.$('.ai-chat-question-option.ai-chat-question-custom', {
+						'data-recommended': 'false',
+					}));
+					const customToggle = dom.append(customRow, dom.$('button.ai-chat-question-custom-toggle', {
+						type: 'button',
+						role: q.multiSelect ? 'checkbox' : 'radio',
+						'aria-checked': 'false',
+						'aria-label': localize('aiChat.customOptionAria', "Custom answer"),
+					})) as HTMLButtonElement;
+					const customIndicator = dom.append(customToggle, dom.$(`span.ai-chat-question-check.${indicatorClass}`, { 'aria-hidden': 'true' }));
+					const customGlyph = dom.append(customIndicator, dom.$('span'));
+					customGlyph.classList.add(...ThemeIcon.asClassNameArray(Codicon.check));
+					const customInput = dom.append(customRow, dom.$('input.ai-chat-question-custom-input', {
+						type: 'text',
+						dir: 'auto',
+						placeholder: localize('aiChat.customOptionPlaceholder', "Other — type your own answer…"),
+					})) as HTMLInputElement;
+
+					stateEntry.customRow = customRow;
+					stateEntry.customToggle = customToggle;
+					stateEntry.customInput = customInput;
+
+					const activateCustom = () => {
+						if (q.multiSelect) {
+							stateEntry.customActive = true;
+						} else {
+							stateEntry.selected.clear();
+							stateEntry.customActive = true;
+						}
+						customInput.focus();
+						syncCard();
+					};
+					view.questionDisposables.add(dom.addDisposableListener(customToggle, dom.EventType.CLICK, e => {
+						e.stopPropagation();
+						if (q.multiSelect && stateEntry.customActive && !stateEntry.customValue.trim()) {
+							stateEntry.customActive = false;
+							syncCard();
+						} else {
+							activateCustom();
+						}
+					}));
+					view.questionDisposables.add(dom.addDisposableListener(customRow, dom.EventType.CLICK, () => {
+						activateCustom();
+					}));
+					view.questionDisposables.add(dom.addDisposableListener(customInput, dom.EventType.INPUT, () => {
+						stateEntry.customValue = customInput.value;
+						if (customInput.value.trim()) {
+							stateEntry.customActive = true;
+							if (!q.multiSelect) { stateEntry.selected.clear(); }
+						} else if (q.multiSelect) {
+							stateEntry.customActive = false;
+						}
+						syncCard();
+					}));
+					view.questionDisposables.add(dom.addDisposableListener(customInput, dom.EventType.KEY_DOWN, event => {
+						if (event.key === 'Enter' && !event.shiftKey) {
+							event.preventDefault();
+							if (isReady()) {
+								submitAnswers();
+							} else {
+								const nextState = states[index + 1];
+								nextState?.customInput.focus();
+							}
+						}
+					}));
+
+					states.push(stateEntry);
+				}
+
+				form.appendChild(actionsRow);
+				syncCard();
+			} else {
+				const statusLabel = prompt.status === 'answered'
+					? localize('aiChat.questionAnsweredBadge', "Answered")
+					: prompt.status === 'skipped'
+						? localize('aiChat.questionSkippedBadge', "Skipped")
+						: localize('aiChat.questionCancelledBadge', "Cancelled");
+				dom.append(cardHeader, dom.$('span.ai-chat-question-badge', undefined, statusLabel));
+				const summaryList = dom.append(card, dom.$('.ai-chat-question-summary'));
+				for (const q of prompt.questions) {
+					const answer = prompt.answers?.find(item => item.questionId === q.id);
+					const row = dom.append(summaryList, dom.$('.ai-chat-question-summary-row'));
+					dom.append(row, dom.$('span.ai-chat-question-summary-q', { dir: 'auto' }, q.question));
+					const values = [
+						...(answer?.selectedOptions || []).map(opt => {
+							const isRec = q.options.some(o => o.label === opt && o.recommended);
+							return isRec ? `${opt} · ${localize('aiChat.recommendedBadge', "Recommended")}` : opt;
+						}),
+						...(answer?.customAnswer ? [answer.customAnswer] : []),
+					];
+					dom.append(row, dom.$('span.ai-chat-question-summary-a', { dir: 'auto' }, values.length ? values.join(', ') : statusLabel));
+				}
+			}
+		}
+	}
+
+	private renderActivityTextDetails(view: IResponseView): void {
 		const showThinkingNote = !view.thinking.trim() && !view.running && Boolean(view.usage?.reasoning && view.usage.reasoning > 0);
 		view.thinkingBlock.hidden = !view.thinking.trim() && !showThinkingNote;
 		view.thinkingBody.textContent = view.thinking.trim()
@@ -1857,6 +2691,14 @@ export class AIChatView extends ViewPane {
 			: showThinkingNote
 				? localize('aiChat.hiddenReasoningNote', "{0} reasoning tokens (provider returned summary count only).", this.formatCount(view.usage!.reasoning!))
 				: '';
+
+		const planText = view.plan.trim();
+		view.planBlock.hidden = !planText;
+		view.planBody.textContent = planText ? view.plan : '';
+	}
+
+	private renderActivityDetails(view: IResponseView): void {
+		this.renderActivityTextDetails(view);
 
 		dom.clearNode(view.stepsList);
 		view.stepsList.hidden = !view.steps.length;
@@ -1870,7 +2712,9 @@ export class AIChatView extends ViewPane {
 			const targetText = step.query ? `"${step.query}" · ${step.path || '.'}` : (step.path || '.');
 			dom.append(row, dom.$('span.ai-chat-step-path', { dir: 'ltr', title: targetText }, targetText));
 			const statusText = step.state === 'waiting'
-				? localize('aiChat.stepWaiting', "Approval needed")
+				? (step.tool === 'ask_question'
+					? localize('aiChat.stepWaitingAnswer', "Answer needed")
+					: localize('aiChat.stepWaiting', "Approval needed"))
 				: step.state === 'running'
 					? localize('aiChat.stepRunning', "Running…")
 					: step.state === 'error'
@@ -1902,6 +2746,10 @@ export class AIChatView extends ViewPane {
 		if (state === 'error') { return Codicon.error; }
 		if (state === 'denied') { return Codicon.circleSlash; }
 		switch (tool) {
+			case 'plan': return Codicon.lightbulb;
+			case 'plan_tasks': return Codicon.checklist;
+			case 'ask_question': return Codicon.comment;
+			case 'open_preview': return Codicon.globe;
 			case 'list_files': return Codicon.folderOpened;
 			case 'search_text': return Codicon.search;
 			case 'read_file': return Codicon.file;
@@ -1915,6 +2763,10 @@ export class AIChatView extends ViewPane {
 
 	private stepLabel(tool: string): string {
 		switch (tool) {
+			case 'plan': return localize('aiChat.stepPlan', "Plan");
+			case 'plan_tasks': return localize('aiChat.stepPlanTasks', "Plan tasks");
+			case 'ask_question': return localize('aiChat.stepAskQuestion', "Ask user");
+			case 'open_preview': return localize('aiChat.stepOpenPreview', "Open preview");
 			case 'list_files': return localize('aiChat.stepListFiles', "List files");
 			case 'search_text': return localize('aiChat.stepSearchText', "Search text");
 			case 'read_file': return localize('aiChat.stepReadFile', "Read file");
@@ -1922,6 +2774,22 @@ export class AIChatView extends ViewPane {
 			case 'write_file':
 			case 'create_file': return localize('aiChat.stepWriteFile', "Write file");
 			case 'propose_edit': return localize('aiChat.stepEditFile', "Edit file");
+			default: return tool;
+		}
+	}
+
+	private shortToolName(tool: string): string {
+		switch (tool) {
+			case 'plan_tasks': return localize('aiChat.shortPlan', "Plan");
+			case 'ask_question': return localize('aiChat.shortAskQuestion', "Question");
+			case 'open_preview': return localize('aiChat.shortPreview', "Preview");
+			case 'list_files': return localize('aiChat.shortList', "List");
+			case 'search_text': return localize('aiChat.shortSearch', "Search");
+			case 'read_file': return localize('aiChat.shortRead', "Read");
+			case 'diagnostics': return localize('aiChat.shortDiagnostics', "Diagnostics");
+			case 'write_file':
+			case 'create_file': return localize('aiChat.shortWrite', "Write");
+			case 'propose_edit': return localize('aiChat.shortEdit', "Edit");
 			default: return tool;
 		}
 	}
@@ -1972,7 +2840,7 @@ export class AIChatView extends ViewPane {
 		return root;
 	}
 
-	private renderProposal(proposal: IAIChatProposal, persist = true): void {
+	private renderProposal(proposal: IAIChatProposal, persist = true, ownerView?: IResponseView): IAIChatProposalReviewActions {
 		const session = this.chatService.activeSession;
 		const stored = persist
 			? proposal.original.length <= 100_000 && proposal.modified.length <= 100_000 ? { ...proposal, resource: proposal.resource.toString() } : undefined
@@ -1991,42 +2859,74 @@ export class AIChatView extends ViewPane {
 			? localize('aiChat.newFilePending', "Proposed new file · review before creating")
 			: localize('aiChat.proposalPending', "Proposed change · review before applying")));
 		const actions = dom.append(card, dom.$('.ai-chat-connection-actions'));
-		const preview = this.button(actions, localize('aiChat.reviewDiff', "Review Diff"), Codicon.diff, () => { void this.chatService.tools.preview(proposal).catch(error => this.showError(error)); }, false, this.messageDisposables);
-		const acceptProposal = async (acceptButton: HTMLButtonElement, rejectButton: HTMLButtonElement): Promise<void> => {
+		const openDiff = () => { void this.chatService.tools.preview(proposal).catch(error => this.showError(error)); };
+		const preview = this.button(actions, localize('aiChat.reviewDiff', "Review Diff"), Codicon.diff, openDiff, false, this.messageDisposables);
+		const isWebPreviewable = /\.(html?|svg)$/i.test(proposal.resource.path);
+		const livePreviewButton = isWebPreviewable
+			? this.button(actions, localize('aiChat.previewInBrowser', "Preview"), Codicon.globe, () => {
+				void this.commandService.executeCommand('workbench.action.aiChat.openBrowser', { resource: proposal.resource, sideBySide: true });
+			}, false, this.messageDisposables)
+			: undefined;
+		if (livePreviewButton && proposal.isNewFile && proposal.state !== 'accepted') {
+			livePreviewButton.disabled = true;
+		}
+		let handleAccept = () => { };
+		let handleReject = () => { };
+		const acceptButton = this.button(actions, localize('aiChat.accept', "Accept"), Codicon.check, () => handleAccept(), false, this.messageDisposables);
+		acceptButton.classList.add('ai-chat-primary');
+		const rejectButton = this.button(actions, localize('aiChat.reject', "Reject"), Codicon.close, () => handleReject(), false, this.messageDisposables);
+		const acceptProposal = async (): Promise<void> => {
+			if (proposal.state !== 'pending') { return; }
 			acceptButton.disabled = true;
 			rejectButton.disabled = true;
 			try {
 				await this.chatService.tools.accept(proposal);
-				if (proposal.state !== 'accepted') { acceptButton.disabled = false; rejectButton.disabled = false; return; }
+				const updated: IAIChatProposal = proposal;
+				if (updated.state !== 'accepted') { acceptButton.disabled = false; rejectButton.disabled = false; return; }
+				this.editorPresence.disposeProposal(proposal);
 				state.textContent = localize('aiChat.applied', "Applied · use Undo in the editor to revert");
 				preview.disabled = true;
+				if (livePreviewButton) { livePreviewButton.disabled = false; }
 				rejectButton.disabled = true;
 				if (stored) { stored.state = 'accepted'; }
-				const acceptedTurn: IAIChatTurn = { role: 'user', content: localize('aiChat.acceptedEditRecord', "IDE review result: The user authorized the proposed edit to {0}.", proposal.resource.toString()) };
+				const acceptedTurn: IAIChatTurn = { role: 'user', content: localize('aiChat.acceptedEditRecord', "IDE review result: The user authorized and applied the proposed {0} at {1}.", proposal.isNewFile ? 'new file' : 'edit', proposal.resource.toString()) };
 				AIChatView.internalTurns.add(acceptedTurn);
 				session.messages.push(acceptedTurn);
 				this.chatService.saveSession();
+				await this.editorPresence.celebrateApplied(proposal, this.chatService.activeAgent);
+				const hasPendingChecklist = ownerView?.checklist.some(item => item.status === 'in_progress' || item.status === 'pending') ?? false;
+				const hasUnpreviewedWebFile = Boolean(ownerView && /\.(html?|svg)$/i.test(proposal.resource.path) && !ownerView.steps.some(step => step.tool === 'open_preview' && step.state === 'done'));
+				if (ownerView && this.chatService.activeSession === session && session.mode === 'agent' && (session.approval || 'ask') !== 'full' && !this.request.value && (hasPendingChecklist || hasUnpreviewedWebFile)) {
+					void this.resumeAfterProposalAccept(ownerView, proposal);
+				}
 			} catch (error) {
 				acceptButton.disabled = false;
 				rejectButton.disabled = false;
 				this.showError(error);
 			}
 		};
-		const accept = this.button(actions, localize('aiChat.accept', "Accept"), Codicon.check, () => { void acceptProposal(accept, reject); }, false, this.messageDisposables);
-		accept.classList.add('ai-chat-primary');
-		const reject = this.button(actions, localize('aiChat.reject', "Reject"), Codicon.close, () => {
+		const rejectProposal = () => {
+			if (proposal.state !== 'pending') { return; }
 			proposal.state = 'rejected';
 			if (stored) { stored.state = 'rejected'; }
 			this.chatService.saveSession();
 			state.textContent = localize('aiChat.rejected', "Rejected · file unchanged");
-			accept.disabled = true;
-			reject.disabled = true;
-		}, false, this.messageDisposables);
+			acceptButton.disabled = true;
+			rejectButton.disabled = true;
+			this.editorPresence.disposeProposal(proposal);
+		};
+		handleAccept = () => { void acceptProposal(); };
+		handleReject = rejectProposal;
 		if (proposal.state !== 'pending') {
-			accept.disabled = true;
-			reject.disabled = true;
+			acceptButton.disabled = true;
+			rejectButton.disabled = true;
 			state.textContent = proposal.state === 'accepted' ? localize('aiChat.acceptedBefore', "Accepted in this conversation") : localize('aiChat.rejected', "Rejected · file unchanged");
 		}
+		return {
+			onAccept: () => { void acceptProposal(); },
+			onReject: rejectProposal,
+			onReviewDiff: openDiff,
+		};
 	}
 
 	private showError(error: unknown): void {
@@ -2061,15 +2961,115 @@ export class AIChatView extends ViewPane {
 		super.dispose();
 	}
 
-	private celebrateTurnFinish(view: IResponseView): void {
-		view.mascot?.setState('celebrate');
-		this.welcomeMascot.setState('celebrate');
+	private getActiveMascotElement(view?: IResponseView): HTMLElement | undefined {
 		const win = dom.getWindow(this.root);
-		const timer = win.setTimeout(() => {
-			view.mascot?.setState('idle');
-			this.welcomeMascot.setState('idle');
-		}, 1400);
-		this.agentFinishTimeout.value = toDisposable(() => win.clearTimeout(timer));
+		const isVisibleInViewport = (el: HTMLElement | undefined): el is HTMLElement => {
+			if (!el || el.hidden || !el.isConnected) { return false; }
+			const rect = el.getBoundingClientRect();
+			return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < win.innerHeight && rect.right > 0 && rect.left < win.innerWidth;
+		};
+		if (isVisibleInViewport(view?.mascot?.element)) {
+			return view.mascot.element;
+		}
+		if (isVisibleInViewport(this.agentButtonMascot?.element)) {
+			return this.agentButtonMascot.element;
+		}
+		if (isVisibleInViewport(this.welcomeMascot?.element)) {
+			return this.welcomeMascot.element;
+		}
+		return view?.mascot?.element ?? this.agentButtonMascot?.element;
+	}
+
+	private celebrateTurnFinish(view: IResponseView): void {
+		const returnTarget = this.getActiveMascotElement(view);
+		const targetSession = this.chatService.activeSession;
+		const agent = this.chatService.activeAgent;
+		const startCelebration = () => {
+			if (this.request.value || this.chatService.activeSession !== targetSession) {
+				return;
+			}
+			view.mascot?.setState('celebrate');
+			if (this.chatService.activeSession.mode === 'agent') {
+				this.welcomeMascot.setState('celebrate');
+			}
+			const win = dom.getWindow(this.root);
+			const timer = win.setTimeout(() => {
+				view.mascot?.setState('idle');
+				this.welcomeMascot.setState('idle');
+			}, 1400);
+			this.agentFinishTimeout.value = toDisposable(() => win.clearTimeout(timer));
+		};
+		if (this.chatService.activeSession.mode === 'agent') {
+			void this.editorPresence.returnToChat(returnTarget, agent).finally(startCelebration);
+		} else {
+			this.editorPresence.resetFlightAnchor();
+			startCelebration();
+		}
+	}
+
+	private createModeGlyphSvg(doc: Document, mode: 'chat' | 'plan', size: number): SVGSVGElement {
+		const ns = 'http://www.w3.org/2000/svg';
+		const svg = doc.createElementNS(ns, 'svg');
+		svg.setAttribute('viewBox', '0 0 24 24');
+		svg.setAttribute('width', String(size));
+		svg.setAttribute('height', String(size));
+		svg.setAttribute('fill', 'none');
+		svg.setAttribute('stroke', 'currentColor');
+		svg.setAttribute('stroke-width', '1.75');
+		svg.setAttribute('stroke-linecap', 'round');
+		svg.setAttribute('stroke-linejoin', 'round');
+		svg.setAttribute('aria-hidden', 'true');
+		const elements: readonly [string, Record<string, string>][] = mode === 'chat'
+			? [
+				['path', { d: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z' }],
+				['path', { d: 'M8.5 9.5h7M8.5 13h4.5', opacity: '0.72' }],
+			]
+			: [
+				['rect', { x: '3', y: '3', width: '7', height: '7', rx: '1.5' }],
+				['rect', { x: '14', y: '3', width: '7', height: '7', rx: '1.5' }],
+				['rect', { x: '14', y: '14', width: '7', height: '7', rx: '1.5' }],
+				['path', { d: 'M10 6.5h4M17.5 10v4M6.5 10v7.5h7.5' }],
+			];
+		for (const [tag, attrs] of elements) {
+			const node = doc.createElementNS(ns, tag);
+			for (const [key, value] of Object.entries(attrs)) {
+				node.setAttribute(key, value);
+			}
+			svg.appendChild(node);
+		}
+		return svg;
+	}
+
+	private updateWelcomeModeUI(mode: AIChatMode): void {
+		const isAgent = mode === 'agent';
+		this.welcomeMascotButton.hidden = !isAgent;
+		this.welcomeModeGlyph.hidden = isAgent;
+		this.welcomeAura.dataset.mode = mode;
+		this.welcomeTitleAccent.dataset.mode = mode;
+		if (!isAgent && this.renderedWelcomeGlyphMode !== mode) {
+			this.renderedWelcomeGlyphMode = mode;
+			this.welcomeModeGlyph.replaceChildren(this.createModeGlyphSvg(this.welcomeModeGlyph.ownerDocument, mode, 34));
+		}
+		const copy = mode === 'agent'
+			? {
+				main: localize('aiChat.welcomeAgentMain', "Craft your next "),
+				accent: localize('aiChat.welcomeAgentAccent', "breakthrough."),
+				description: localize('aiChat.descriptionAgent', "Inspect files, trace issues, and review clean diffs before saving."),
+			}
+			: mode === 'plan'
+				? {
+					main: localize('aiChat.welcomePlanMain', "Design the blueprint "),
+					accent: localize('aiChat.welcomePlanAccent', "before code."),
+					description: localize('aiChat.descriptionPlan', "Map touched files, risks, and checks before writing code."),
+				}
+				: {
+					main: localize('aiChat.welcomeChatMain', "Clarity on every "),
+					accent: localize('aiChat.welcomeChatAccent', "line of code."),
+					description: localize('aiChat.descriptionChat', "Explore logic, debug snippets, and think cleanly with zero edits."),
+				};
+		this.welcomeTitleMain.textContent = copy.main;
+		this.welcomeTitleAccent.textContent = copy.accent;
+		this.welcomeDescription.textContent = copy.description;
 	}
 
 	private updateAgentUI(): void {
@@ -2077,9 +3077,9 @@ export class AIChatView extends ViewPane {
 		const agent = this.chatService.activeAgent;
 		this.buttonLabels.get(this.agentButton)!.textContent = agent.name;
 		this.agentButton.setAttribute('aria-label', localize('aiChat.activeAgentButton', "Active agent: {0}. Switch or create agents.", agent.name));
+		this.welcomeMascotButton.setAttribute('aria-label', localize('aiChat.customizeNamedAgent', "Customize {0}", agent.name));
 		this.agentButtonMascot.update(agent);
 		this.welcomeMascot.update(agent);
-		this.welcomeAgentName.textContent = agent.name;
 	}
 
 	private renderAgentMenuOptions(): void {

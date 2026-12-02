@@ -27,9 +27,9 @@ class GraphitePreview extends Disposable {
 			await provider.mkdir(root);
 			await provider.mkdir(URI.joinPath(root, 'src'));
 			const files = {
-				'src/workspace.ts': 'export interface Workspace {\n\tname: string;\n\tfiles: readonly string[];\n}\n\n/** Keep the editor at the center of the work. */\nexport function createWorkspace(name: string): Workspace {\n\treturn {\n\t\tname,\n\t\tfiles: [],\n\t};\n}\n\nconst workspace = createWorkspace("Graphite");\nconsole.log(workspace.name);\n',
+				'src/workspace.ts': 'export interface Workspace {\n\tname: string;\n\tfiles: readonly string[];\n}\n\n/** Keep the editor at the center of the work. */\nexport function createWorkspace(name: string): Workspace {\n\treturn {\n\t\tname,\n\t\tfiles: [],\n\t};\n}\n\nconst workspace = createWorkspace("Meri Code");\nconsole.log(workspace.name);\n',
 				'src/settings.json': '{\n\t"appearance": "graphite",\n\t"density": "comfortable",\n\t"assistant": { "mode": "chat" }\n}\n',
-				'README.md': '# Graphite\n\nA focused workspace for code and ideas.\n\nسلام! متن فارسی در کنار `createWorkspace()` و مسیر `src/workspace.ts`.\n',
+				'README.md': '# Meri Code\n\nA focused workspace for code and ideas.\n\nسلام! متن فارسی در کنار `createWorkspace()` و مسیر `src/workspace.ts`.\n',
 			};
 			for (const [name, content] of Object.entries(files)) {
 				await provider.writeFile(URI.joinPath(root, name), VSBuffer.fromString(content).buffer, { create: true, overwrite: true, unlock: false, atomic: false });

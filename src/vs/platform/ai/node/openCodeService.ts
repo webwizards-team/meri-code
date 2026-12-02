@@ -59,11 +59,11 @@ export class OpenCodeService {
 			throw new Error(localize('aiApps.invalidRequest', "Choose an OpenCode model and enter a message."));
 		}
 		const endpoint = await this.endpoint(token);
-		// Transient generation has no OpenCode tools. Graphite retains its own workspace permissions.
+		// Transient generation has no OpenCode tools. Meri Code retains its own workspace permissions.
 		const id = `ses_${generateUuid().replaceAll('-', '')}`;
 		try {
 			const created = await this.request<{ data: { id: string } }>(endpoint, '/api/session', 'POST', {
-				id, title: 'Graphite', model: input.model,
+				id, title: 'Meri Code', model: input.model,
 				...(input.directory ? { location: { directory: input.directory } } : {}),
 				permissions: [{ action: '*', resource: '*', effect: 'deny' }],
 			}, token);

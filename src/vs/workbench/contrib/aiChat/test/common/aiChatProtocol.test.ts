@@ -117,7 +117,13 @@ suite('AI Chat protocol', () => {
 		};
 		await requestAIChat('https://example.com/v1', 'model', undefined, [], () => { }, CancellationToken.None, fetcher, 'plan');
 		await requestAIChat('https://example.com/v1', 'model', undefined, [], () => { }, CancellationToken.None, fetcher, 'agent');
-		assert.deepStrictEqual([prompts[0].includes('Plan mode'), prompts[0].includes('ide-tool'), prompts[1].includes('propose_edit'), prompts[1].includes('NOT an applied change')], [true, false, true, true]);
+		assert.deepStrictEqual([
+			prompts[0].includes('Plan mode'),
+			prompts[0].includes('ide-tool'),
+			prompts[1].includes('propose_edit'),
+			prompts[1].includes('NOT an applied change'),
+			prompts[1].includes('write_file') && prompts[1].includes('save it manually'),
+		], [true, false, true, true, true]);
 	});
 
 	test('resolves native and gateway endpoints without appending the chat path twice', () => {
@@ -291,5 +297,32 @@ suite('AI Chat protocol', () => {
 			hasCustom: true,
 			userMessages: [{ role: 'user', content: 'Review this' }],
 		});
+	});
+
+	test('extracts OpenAI native streaming and non-streaming tool_calls into ide-tool blocks cleanly', async () => {
+		const streamEvents = [
+			'data: {"choices":[{"delta":{"reasoning_content":"Planning first."}}]}\n\n',
+			'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"plan_tasks","arguments":"{\\"steps\\":[{\\"title\\":\\"Build\\","}}]}}]}\n\n',
+			'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"status\\":\\"in_progress\\"}]}"}}]}}]}\n\n',
+			'data: [DONE]\n\n',
+		];
+		let streamedOut = '';
+		await requestAIChat('https://example.com/v1', 'model', undefined, [], chunk => streamedOut += chunk, CancellationToken.None, async () => new Response(streamEvents.join(''), { headers: { 'Content-Type': 'text/event-stream' } }), 'agent');
+		assert.ok(streamedOut.includes('```ide-tool'));
+		assert.ok(streamedOut.includes('"tool":"plan_tasks"'));
+		assert.ok(streamedOut.includes('"title":"Build"'));
+
+		let jsonOut = '';
+		const jsonPayload = {
+			choices: [{
+				message: {
+					content: null,
+					tool_calls: [{ index: 0, function: { name: 'open_preview', arguments: '{"path":"login.html"}' } }],
+				},
+			}],
+		};
+		await requestAIChat('https://example.com/v1', 'model', undefined, [], chunk => jsonOut += chunk, CancellationToken.None, async () => new Response(JSON.stringify(jsonPayload), { headers: { 'Content-Type': 'application/json' } }), 'agent', { stream: false });
+		assert.ok(jsonOut.includes('"tool":"open_preview"'));
+		assert.ok(jsonOut.includes('"path":"login.html"'));
 	});
 });

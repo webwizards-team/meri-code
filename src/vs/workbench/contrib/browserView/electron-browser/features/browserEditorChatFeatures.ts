@@ -9,6 +9,7 @@ import { Event } from '../../../../../base/common/event.js';
 import { getErrorMessage } from '../../../../../base/common/errors.js';
 import { IContextKey, IContextKeyService, ContextKeyExpr, RawContextKey } from '../../../../../platform/contextkey/common/contextkey.js';
 import { Action2, registerAction2, MenuId, MenuRegistry } from '../../../../../platform/actions/common/actions.js';
+import { ICommandService } from '../../../../../platform/commands/common/commands.js';
 import { ServicesAccessor, IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
 import { KeybindingWeight } from '../../../../../platform/keybinding/common/keybindingsRegistry.js';
 import { KeyMod, KeyCode } from '../../../../../base/common/keyCodes.js';
@@ -118,6 +119,7 @@ function findCommentReference(widget: IChatWidget, dynamicVariableModel: ChatDyn
 
 // Context key expression to check if browser editor is active
 const BROWSER_EDITOR_ACTIVE = ContextKeyExpr.equals('activeEditor', BrowserEditorInput.EDITOR_ID);
+const CHAT_OR_AI_CHAT_ENABLED = ContextKeyExpr.or(ChatContextKeys.enabled, ContextKeyExpr.equals('config.aiChat.enabled', true))!;
 const BrowserCategory = localize2('browserCategory', "Browser");
 
 const CONTEXT_BROWSER_ELEMENT_SELECTION_MODE = new RawContextKey<BrowserElementSelectionMode | undefined>('browserElementSelectionMode', undefined, localize('browser.elementSelectionMode', "The active element selection mode"));
@@ -197,6 +199,7 @@ export class BrowserEditorChatIntegration extends BrowserEditorContribution {
 		@IAccessibleViewService private readonly accessibleViewService: IAccessibleViewService,
 		@IChatPetService private readonly chatPetService: IChatPetService,
 		@IScreenshotToolService private readonly screenshotToolService: IScreenshotToolService,
+		@ICommandService private readonly commandService: ICommandService,
 	) {
 		super(editor);
 		this._elementSelectionModeContext = CONTEXT_BROWSER_ELEMENT_SELECTION_MODE.bindTo(contextKeyService);
@@ -441,11 +444,24 @@ export class BrowserEditorChatIntegration extends BrowserEditorContribution {
 	 */
 	private async _attachToChat(entries: readonly IChatRequestVariableEntry[]): Promise<boolean> {
 		const widget = await this._revealChatWidgetForAttachment();
-		if (!widget?.attachmentModel) {
-			return false;
+		if (widget?.attachmentModel) {
+			widget.attachmentModel.addContext(...entries);
+			return true;
 		}
-		widget.attachmentModel.addContext(...entries);
-		return true;
+		if (this.configurationService.getValue<boolean>('aiChat.enabled') && entries.length) {
+			for (const entry of entries) {
+				const rawContent = typeof entry.value === 'string' ? entry.value : `${entry.name} (${entry.fullName ?? 'Browser Attachment'})`;
+				await this.commandService.executeCommand('workbench.action.aiChat.attachBrowserElement', {
+					uri: `browser-attachment://${entry.id}`,
+					kind: 'element',
+					label: entry.name,
+					detail: entry.fullName,
+					content: rawContent,
+				});
+			}
+			return true;
+		}
+		return false;
 	}
 
 	// -- Element Selection ----------------------------------------------
@@ -505,6 +521,22 @@ export class BrowserEditorChatIntegration extends BrowserEditorContribution {
 		}
 		const widget = await this._revealChatWidgetForAttachment(elementData.comment !== undefined);
 		if (!widget?.attachmentModel || this._disposedCommentModels.has(model)) {
+			if (!this._disposedCommentModels.has(model) && this.configurationService.getValue<boolean>('aiChat.enabled')) {
+				await this.commandService.executeCommand('workbench.action.aiChat.attachBrowserElement', {
+					elementId: elementData.elementId || `browser-el-${Date.now()}`,
+					comment: elementData.comment ?? localize('browser.selectedElement', "Selected element"),
+					url: elementData.url ?? model.url,
+					tagName: element?.tagName.toLowerCase(),
+					id: element?.id || undefined,
+					classNames: element ? [...element.classList] : undefined,
+					ancestors: elementData.ancestors,
+					outerHTML: elementData.outerHTML,
+					innerText,
+					computedStyle: elementData.computedStyle,
+					dimensions: elementData.dimensions,
+				});
+				return true;
+			}
 			return false;
 		}
 		widget.attachmentModel.addContext(...toAttach);
@@ -903,17 +935,17 @@ class AddElementToChatAction extends Action2 {
 			category: BrowserCategory,
 			icon: Codicon.inspect,
 			f1: true,
-			precondition: ContextKeyExpr.and(BROWSER_EDITOR_ACTIVE, CONTEXT_BROWSER_HAS_URL, CONTEXT_BROWSER_HAS_ERROR.negate(), ChatContextKeys.enabled),
+			precondition: ContextKeyExpr.and(BROWSER_EDITOR_ACTIVE, CONTEXT_BROWSER_HAS_URL, CONTEXT_BROWSER_HAS_ERROR.negate(), CHAT_OR_AI_CHAT_ENABLED),
 			toggled: CONTEXT_BROWSER_ELEMENT_SELECTION_MODE.isEqualTo(BrowserElementSelectionMode.Select),
 			menu: {
 				id: MenuId.BrowserChatActionsMenu,
 				group: '1_element',
-				order: 1,
-				when: ChatContextKeys.enabled
+				order: 2,
+				when: CHAT_OR_AI_CHAT_ENABLED
 			},
 			keybinding: [{
 				weight: KeybindingWeight.WorkbenchContrib + 50, // Priority over terminal
-				primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyC,
+				primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyC,
 				args: { highlightFocusedElement: true },
 			}]
 		});
@@ -939,21 +971,21 @@ class AddElementCommentToChatAction extends Action2 {
 	constructor() {
 		super({
 			id: AddElementCommentToChatAction.ID,
-			title: localize2('browser.addElementCommentToChatAction', 'Comment on Elements'),
+			title: localize2('browser.addElementCommentToChatAction', 'Comment on part of the page'),
 			category: BrowserCategory,
 			icon: Codicon.comment,
 			f1: true,
-			precondition: ContextKeyExpr.and(BROWSER_EDITOR_ACTIVE, CONTEXT_BROWSER_HAS_URL, CONTEXT_BROWSER_HAS_ERROR.negate(), ChatContextKeys.enabled),
+			precondition: ContextKeyExpr.and(BROWSER_EDITOR_ACTIVE, CONTEXT_BROWSER_HAS_URL, CONTEXT_BROWSER_HAS_ERROR.negate(), CHAT_OR_AI_CHAT_ENABLED),
 			toggled: CONTEXT_BROWSER_ELEMENT_SELECTION_MODE.isEqualTo(BrowserElementSelectionMode.Comment),
 			menu: {
 				id: MenuId.BrowserChatActionsMenu,
 				group: '1_element',
-				order: 2,
-				when: ChatContextKeys.enabled
+				order: 1,
+				when: CHAT_OR_AI_CHAT_ENABLED
 			},
 			keybinding: [{
 				weight: KeybindingWeight.WorkbenchContrib + 50,
-				primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyC,
+				primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyC,
 				args: { continuous: true, mode: BrowserElementSelectionMode.Comment, highlightFocusedElement: true }
 			}],
 		});
@@ -1005,12 +1037,12 @@ class AddConsoleLogsToChatAction extends Action2 {
 			category: BrowserActionCategory,
 			icon: Codicon.output,
 			f1: true,
-			precondition: ContextKeyExpr.and(BROWSER_EDITOR_ACTIVE, CONTEXT_BROWSER_HAS_URL, CONTEXT_BROWSER_HAS_ERROR.negate(), ChatContextKeys.enabled),
+			precondition: ContextKeyExpr.and(BROWSER_EDITOR_ACTIVE, CONTEXT_BROWSER_HAS_URL, CONTEXT_BROWSER_HAS_ERROR.negate(), CHAT_OR_AI_CHAT_ENABLED),
 			menu: {
 				id: MenuId.BrowserChatActionsMenu,
 				group: '2_logs',
 				order: 1,
-				when: ChatContextKeys.enabled
+				when: CHAT_OR_AI_CHAT_ENABLED
 			}
 		});
 	}
@@ -1032,12 +1064,12 @@ class AddScreenshotToChatAction extends Action2 {
 			category: BrowserActionCategory,
 			icon: Codicon.deviceCamera,
 			f1: true,
-			precondition: ContextKeyExpr.and(BROWSER_EDITOR_ACTIVE, CONTEXT_BROWSER_HAS_URL, CONTEXT_BROWSER_HAS_ERROR.negate(), ChatContextKeys.enabled),
+			precondition: ContextKeyExpr.and(BROWSER_EDITOR_ACTIVE, CONTEXT_BROWSER_HAS_URL, CONTEXT_BROWSER_HAS_ERROR.negate(), CHAT_OR_AI_CHAT_ENABLED),
 			menu: {
 				id: MenuId.BrowserChatActionsMenu,
 				group: '3_screenshots',
 				order: 1,
-				when: ChatContextKeys.enabled
+				when: CHAT_OR_AI_CHAT_ENABLED
 			}
 		});
 	}
@@ -1059,13 +1091,13 @@ class AddAreaScreenshotToChatAction extends Action2 {
 			category: BrowserActionCategory,
 			icon: Codicon.screenFull,
 			f1: true,
-			precondition: ContextKeyExpr.and(BROWSER_EDITOR_ACTIVE, CONTEXT_BROWSER_HAS_URL, CONTEXT_BROWSER_HAS_ERROR.negate(), ChatContextKeys.enabled),
+			precondition: ContextKeyExpr.and(BROWSER_EDITOR_ACTIVE, CONTEXT_BROWSER_HAS_URL, CONTEXT_BROWSER_HAS_ERROR.negate(), CHAT_OR_AI_CHAT_ENABLED),
 			toggled: CONTEXT_BROWSER_AREA_SELECTION_ACTIVE,
 			menu: {
 				id: MenuId.BrowserChatActionsMenu,
 				group: '3_screenshots',
 				order: 2,
-				when: ChatContextKeys.enabled
+				when: CHAT_OR_AI_CHAT_ENABLED
 			}
 		});
 	}
@@ -1088,12 +1120,12 @@ class AddFullPageScreenshotToChatAction extends Action2 {
 			category: BrowserActionCategory,
 			icon: Codicon.deviceCamera,
 			f1: true,
-			precondition: ContextKeyExpr.and(BROWSER_EDITOR_ACTIVE, CONTEXT_BROWSER_HAS_URL, CONTEXT_BROWSER_HAS_ERROR.negate(), ChatContextKeys.enabled, enabledSetting),
+			precondition: ContextKeyExpr.and(BROWSER_EDITOR_ACTIVE, CONTEXT_BROWSER_HAS_URL, CONTEXT_BROWSER_HAS_ERROR.negate(), CHAT_OR_AI_CHAT_ENABLED, enabledSetting),
 			menu: {
 				id: MenuId.BrowserChatActionsMenu,
 				group: '3_screenshots',
 				order: 3,
-				when: ContextKeyExpr.and(ChatContextKeys.enabled, enabledSetting)
+				when: ContextKeyExpr.and(CHAT_OR_AI_CHAT_ENABLED, enabledSetting)
 			}
 		});
 	}
@@ -1113,18 +1145,17 @@ registerAction2(AddScreenshotToChatAction);
 registerAction2(AddAreaScreenshotToChatAction);
 registerAction2(AddFullPageScreenshotToChatAction);
 
-// Expose the chat actions submenu (Add Element to Chat, etc.) as a split button in the browser actions toolbar.
-// The primary action (chevron's left side) is the first item in the submenu.
+// Expose the chat actions submenu (Comment on part of the page, Add Element, etc.) as a split button in the browser actions toolbar.
 MenuRegistry.appendMenuItem(MenuId.BrowserActionsToolbar, {
 	submenu: MenuId.BrowserChatActionsMenu,
-	title: localize2('browser.chatActionsSubmenu', "Add to Chat"),
-	icon: Codicon.inspect,
+	title: localize2('browser.chatActionsSubmenu', "Comment on part of the page"),
+	icon: Codicon.comment,
 	group: BrowserActionGroup.Tools,
 	order: 1,
-	when: ChatContextKeys.enabled,
+	when: CHAT_OR_AI_CHAT_ENABLED,
 	isSplitButton: {
 		togglePrimaryAction: true,
-		primaryActionIds: [AddElementToChatAction.ID, AddElementCommentToChatAction.ID]
+		primaryActionIds: [AddElementCommentToChatAction.ID, AddElementToChatAction.ID]
 	}
 });
 

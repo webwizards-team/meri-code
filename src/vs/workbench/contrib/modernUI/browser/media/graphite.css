@@ -4,21 +4,21 @@
  *--------------------------------------------------------------------------------------------*/
 
 @font-face {
-	font-family: 'Graphite Inter';
+	font-family: 'Meri Code Inter';
 	src: url('./fonts/InterVariable.woff2') format('woff2');
 	font-weight: 100 900;
 	font-display: swap;
 }
 
 @font-face {
-	font-family: 'Graphite Vazirmatn';
+	font-family: 'Meri Code Vazirmatn';
 	src: url('./fonts/Vazirmatn.woff2') format('woff2');
 	font-weight: 100 900;
 	font-display: swap;
 }
 
 @font-face {
-	font-family: 'Graphite Mono';
+	font-family: 'Meri Code Mono';
 	src: url('./fonts/JetBrainsMono.woff2') format('woff2');
 	font-weight: 400;
 	font-display: swap;
@@ -26,7 +26,7 @@
 
 /* The editor stays the leading surface; secondary chrome uses the theme's quiet tiers. */
 .monaco-workbench.graphite-ui:is(.windows, .mac, .linux) {
-	font-family: 'Graphite Inter', 'Graphite Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+	font-family: 'Meri Code Inter', 'Meri Code Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 
 .monaco-workbench.graphite-ui .part > .title > .title-label,

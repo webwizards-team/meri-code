@@ -19,25 +19,25 @@ import { registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/
 const registry = Registry.as<IConfigurationRegistry>(Extensions.Configuration);
 registry.registerConfiguration({
 	id: 'graphite',
-	title: localize('graphite.title', "Graphite"),
+	title: localize('graphite.title', "Meri Code"),
 	properties: {
-		'graphite.enabled': { type: 'boolean', default: true, description: localize('graphite.enabled', "Use the coordinated Graphite workspace styling and bundled interface fonts.") },
+		'graphite.enabled': { type: 'boolean', default: true, description: localize('graphite.enabled', "Use the coordinated Meri Code workspace styling and bundled interface fonts.") },
 		'graphite.translucentMenus': { type: 'boolean', default: false, description: localize('graphite.translucentMenus', "Use subtle translucency on floating menus. Opaque menus remain the default and are always used in high contrast.") },
 		'graphite.adaptiveLayout': { type: 'boolean', default: true, description: localize('graphite.adaptiveLayout', "Temporarily collapse the file sidebar in narrow windows when the assistant sidebar is open. Restore it when space is available; manual visibility changes take precedence.") },
-		'graphite.workspaceNavigation': { type: 'boolean', default: true, description: localize('graphite.workspaceNavigation', "Show Graphite project navigation in the custom title bar.") },
-		'graphite.homeOnStartup': { type: 'boolean', default: true, description: localize('graphite.homeOnStartup', "Open Graphite Home when starting with no restored editors. Explicit startup editor preferences take precedence.") },
+		'graphite.workspaceNavigation': { type: 'boolean', default: true, description: localize('graphite.workspaceNavigation', "Show Meri Code project navigation in the custom title bar.") },
+		'graphite.homeOnStartup': { type: 'boolean', default: true, description: localize('graphite.homeOnStartup', "Open Meri Code Home when starting with no restored editors. Explicit startup editor preferences take precedence.") },
 	}
 });
 registry.registerDefaultConfigurations([{ overrides: {
-	'workbench.colorTheme': 'Graphite Light',
-	'workbench.preferredDarkColorTheme': 'Graphite Dark',
-	'workbench.preferredLightColorTheme': 'Graphite Light',
+	'workbench.colorTheme': 'Meri Code Light',
+	'workbench.preferredDarkColorTheme': 'Meri Code Dark',
+	'workbench.preferredLightColorTheme': 'Meri Code Light',
 	'workbench.iconTheme': 'graphite',
 	'workbench.productIconTheme': 'graphite',
 	'workbench.activityBar.location': 'top',
 	'workbench.startupEditor': 'none',
 	'window.menuBarVisibility': 'compact',
-	'editor.fontFamily': '\'Graphite Mono\', Consolas, \'Courier New\', monospace',
+	'editor.fontFamily': '\'Meri Code Mono\', Consolas, \'Courier New\', monospace',
 	'workbench.experimental.modernUI': true,
 	'workbench.experimental.modernUIEditorTabStyle': 'connected',
 	'workbench.experimental.modernUIUppercaseViewHeaders': false,
@@ -98,7 +98,7 @@ registerWorkbenchContribution2('workbench.contrib.graphiteUI', GraphiteUIContrib
 
 registerAction2(class extends Action2 {
 	constructor() {
-		super({ id: 'workbench.action.graphite.toggleDensity', title: localize2('graphite.density', "Graphite: Toggle Compact Layout"), f1: true });
+		super({ id: 'workbench.action.graphite.toggleDensity', title: localize2('graphite.density', "Meri Code: Toggle Compact Layout"), f1: true });
 	}
 	async run(accessor: ServicesAccessor): Promise<void> {
 		const configuration = accessor.get(IConfigurationService);
