@@ -19,6 +19,7 @@ import { ILabelService } from '../../../../platform/label/common/label.js';
 import { Registry } from '../../../../platform/registry/common/platform.js';
 import { IStorageService } from '../../../../platform/storage/common/storage.js';
 import { ITelemetryService } from '../../../../platform/telemetry/common/telemetry.js';
+import { ColorScheme } from '../../../../platform/theme/common/theme.js';
 import { IThemeService } from '../../../../platform/theme/common/themeService.js';
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { EditorPaneDescriptor, IEditorPaneRegistry } from '../../../browser/editor.js';
@@ -68,6 +69,9 @@ class GraphiteHomePage extends EditorPane {
 	) {
 		super(GraphiteHomePage.ID, group, telemetryService, themeService, storageService);
 		this._register(workspaceService.onDidChangeWorkspaceFolders(() => this.render()));
+		this._register(themeService.onDidColorThemeChange(() => {
+			if (this.isVisible()) { this.render(); }
+		}));
 	}
 
 	protected createEditor(parent: HTMLElement): void {
@@ -87,21 +91,26 @@ class GraphiteHomePage extends EditorPane {
 		this.contentDisposables.clear();
 		reset(this.container);
 		const content = append(this.container, $('.graphite-home-content'));
-		const masthead = append(content, $('header.graphite-home-masthead'));
-		append(masthead, $('span.graphite-home-wordmark', undefined, 'Meri Code'));
-		append(masthead, $('span.graphite-home-kicker', undefined, localize('graphite.workspaceLabel', "Your development workspace")));
+		const hero = append(content, $('.graphite-home-hero'));
+		const masthead = append(hero, $('header.graphite-home-masthead'));
+		const brandWrap = append(masthead, $('.graphite-home-brand'));
+		append(brandWrap, $('span.graphite-home-wordmark', undefined, 'Meri Code'));
+		append(brandWrap, $('span.graphite-home-kicker', undefined, localize('graphite.workspaceLabel', "Your development workspace")));
+		const isDarkTheme = this.themeService.getColorTheme().type !== ColorScheme.LIGHT;
+		append(masthead, $('span.graphite-home-theme-chip', undefined, isDarkTheme ? localize('graphite.darkThemeChip', "Meri Dark") : localize('graphite.lightThemeChip', "Meri Light")));
 		const folders = this.workspaceService.getWorkspace().folders;
-		append(content, $('h1', undefined, folders.length === 1 ? folders[0].name : localize('graphite.homeTitle', "Space for your next idea.")));
-		append(content, $('p.graphite-home-intro', undefined, localize('graphite.homeIntro', "Pick up where you left off, explore your project, or work through an idea with your assistant.")));
+		append(hero, $('h1', undefined, folders.length === 1 ? folders[0].name : localize('graphite.homeTitle', "Space for your next idea.")));
+		append(hero, $('p.graphite-home-intro', undefined, localize('graphite.homeIntro', "Pick up where you left off, explore your project, or work through an idea with your assistant.")));
 
-		const actions = append(content, $('.graphite-home-actions'));
+		const actions = append(hero, $('.graphite-home-actions'));
 		this.commandButton(actions, localize('graphite.openProject', "Open Project"), 'workbench.action.files.openFolder', Codicon.folderOpened, true);
 		this.commandButton(actions, localize('graphite.findFile', "Find a File"), 'workbench.action.quickOpen', Codicon.search);
 		this.commandButton(actions, localize('graphite.askAssistant', "Ask AI"), 'workbench.action.aiChat.open', Codicon.sparkle);
 
 		const columns = append(content, $('.graphite-home-columns'));
 		const recent = append(columns, $('section.graphite-home-section', { 'aria-label': localize('graphite.continue', "Continue Working") }));
-		append(recent, $('h2', undefined, localize('graphite.continue', "Continue Working")));
+		const recentHead = append(recent, $('.graphite-home-section-head'));
+		append(recentHead, $('h2', undefined, localize('graphite.continue', "Continue Working")));
 		const seen = new Set<string>();
 		const files = this.historyService.getHistory().flatMap(editor => {
 			const resource = editor.resource;
@@ -120,7 +129,8 @@ class GraphiteHomePage extends EditorPane {
 			this.commandButton(recent, localize('graphite.browseFiles', "Browse Project Files"), 'workbench.view.explorer', Codicon.files);
 		}
 		const project = append(columns, $('section.graphite-home-section', { 'aria-label': localize('graphite.project', "Project") }));
-		append(project, $('h2', undefined, localize('graphite.project', "Project")));
+		const projectHead = append(project, $('.graphite-home-section-head'));
+		append(projectHead, $('h2', undefined, localize('graphite.project', "Project")));
 		for (const folder of folders.slice(0, 5)) {
 			const button = this.commandButton(project, folder.name, 'workbench.view.explorer', Codicon.folder);
 			append(button, $('span.graphite-home-path', undefined, this.labelService.getUriLabel(folder.uri)));
@@ -132,7 +142,8 @@ class GraphiteHomePage extends EditorPane {
 		this.commandButton(project, localize('graphite.newFile', "New File"), 'workbench.action.files.newUntitledFile', Codicon.newFile);
 
 		const footer = append(content, $('footer.graphite-home-footer'));
-		append(footer, $('span', undefined, localize('graphite.toolsLabel', "Made for the way you work")));
+		append(footer, $('span', undefined, localize('graphite.toolsLabel', "Workspace & Preferences")));
+		this.commandButton(footer, isDarkTheme ? localize('graphite.switchToLight', "Switch to Light") : localize('graphite.switchToDark', "Switch to Dark"), 'workbench.action.graphite.toggleTheme', Codicon.colorMode);
 		this.commandButton(footer, localize('graphite.allCommands', "All Commands"), 'workbench.action.showCommands', Codicon.terminal);
 		this.commandButton(footer, localize('graphite.customize', "Customize"), 'workbench.action.openSettings', Codicon.settingsGear);
 	}

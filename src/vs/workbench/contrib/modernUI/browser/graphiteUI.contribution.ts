@@ -13,7 +13,9 @@ import { ConfigurationTarget, IConfigurationService } from '../../../../platform
 import { Extensions, IConfigurationRegistry } from '../../../../platform/configuration/common/configurationRegistry.js';
 import { Registry } from '../../../../platform/registry/common/platform.js';
 import { ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
+import { ColorScheme } from '../../../../platform/theme/common/theme.js';
 import { IWorkbenchLayoutService, Parts } from '../../../services/layout/browser/layoutService.js';
+import { IWorkbenchThemeService } from '../../../services/themes/common/workbenchThemeService.js';
 import { registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
 
 const registry = Registry.as<IConfigurationRegistry>(Extensions.Configuration);
@@ -103,5 +105,22 @@ registerAction2(class extends Action2 {
 	async run(accessor: ServicesAccessor): Promise<void> {
 		const configuration = accessor.get(IConfigurationService);
 		await configuration.updateValue('window.density.layout', configuration.getValue('window.density.layout') === 'compact' ? 'default' : 'compact', ConfigurationTarget.USER);
+	}
+});
+
+registerAction2(class extends Action2 {
+	constructor() {
+		super({ id: 'workbench.action.graphite.toggleTheme', title: localize2('graphite.toggleTheme', "Meri Code: Switch Light / Dark Theme"), f1: true });
+	}
+	async run(accessor: ServicesAccessor): Promise<void> {
+		const themeService = accessor.get(IWorkbenchThemeService);
+		const themes = await themeService.getColorThemes();
+		const isLight = themeService.getColorTheme().type === ColorScheme.LIGHT;
+		const targetSettingsId = isLight ? 'Meri Code Dark' : 'Meri Code Light';
+		const next = themes.find(theme => theme.settingsId === targetSettingsId)
+			?? themes.find(theme => isLight ? theme.type === ColorScheme.DARK : theme.type === ColorScheme.LIGHT);
+		if (next) {
+			await themeService.setColorTheme(next, 'auto');
+		}
 	}
 });

@@ -55,6 +55,7 @@
 		"editorIndentGuide.activeBackground1": "#555555",
 		"editorWhitespace.foreground": "#77777755",
 		"editorGroup.border": "#303030",
+		"editorGroup.focusedEmptyBorder": "#00000000",
 		"editorGroup.emptyBackground": "#1c1c1c",
 		"editorGroupHeader.tabsBackground": "#191919",
 		"editorGroupHeader.tabsBorder": "#262626",
@@ -142,7 +143,9 @@
 		"editorInfo.foreground": "#8dbce6",
 		"testing.iconPassed": "#8ecfba",
 		"diffEditor.insertedTextBackground": "#8ecfba22",
-		"diffEditor.removedTextBackground": "#f28b9622"
+		"diffEditor.removedTextBackground": "#f28b9622",
+		"diffEditor.insertedLineBackground": "#8ecfba1a",
+		"diffEditor.removedLineBackground": "#f28b961a"
 	},
 	"tokenColors": [
 		{ "scope": ["comment", "punctuation.definition.comment"], "settings": { "foreground": "#949db5", "fontStyle": "italic" } },

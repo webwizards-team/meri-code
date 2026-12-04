@@ -21,6 +21,8 @@ import { IEditorService } from '../../../services/editor/common/editorService.js
 import { IWorkbenchLayoutService, Parts } from '../../../services/layout/browser/layoutService.js';
 import { IPaneCompositePartService } from '../../../services/panecomposite/browser/panecomposite.js';
 import { ITitleService } from '../../../services/title/browser/titleService.js';
+import { createAIChatMascot } from '../../aiChat/browser/aiChatMascot.js';
+import { DEFAULT_AI_CHAT_AGENT } from '../../aiChat/common/aiChatAgents.js';
 
 interface IGraphiteTool extends IQuickPickItem {
 	readonly command: string;
@@ -73,12 +75,31 @@ class GraphiteNavigation extends Disposable {
 			{ id: 'workbench.view.scm', label: localize('graphite.changes', "Changes"), icon: Codicon.sourceControl, view: 'workbench.view.scm' },
 			{ id: 'tools', label: localize('graphite.tools', "Tools"), icon: Codicon.ellipsis, view: 'tools' },
 		];
+		let navGroup: HTMLElement | undefined;
 		for (const action of actions) {
-			const label = action.view === 'home' ? localize('graphite.openHome', "Meri Code Home") : action.label;
-			const button = append(navigation, $<HTMLButtonElement>('button.graphite-nav-button', { type: 'button', 'aria-label': label }));
-			button.classList.toggle('graphite-brand', action.view === 'home');
-			append(button, $('span' + ThemeIcon.asCSSSelector(action.icon), { 'aria-hidden': 'true' }));
+			const isHome = action.view === 'home';
+			const parent = isHome ? navigation : (navGroup ??= append(navigation, $('.graphite-nav-group')));
+			const label = isHome ? localize('graphite.openHome', "Meri Code Home") : action.label;
+			const button = append(parent, $<HTMLButtonElement>('button.graphite-nav-button', { type: 'button', 'aria-label': label }));
+			button.classList.toggle('graphite-brand', isHome);
+			if (isHome) {
+				const logo = append(button, $('span.graphite-brand-logo', { 'aria-hidden': 'true' }));
+				const mascot = this.controls.add(createAIChatMascot({
+					agent: DEFAULT_AI_CHAT_AGENT,
+					size: 20,
+					state: 'idle',
+					interactive: false,
+					shadow: false,
+					decorative: true,
+				}));
+				logo.appendChild(mascot.element);
+			} else {
+				append(button, $('span' + ThemeIcon.asCSSSelector(action.icon), { 'aria-hidden': 'true' }));
+			}
 			append(button, $('span.graphite-nav-label', undefined, action.label));
+			if (isHome) {
+				append(navigation, $('span.graphite-nav-divider', { 'aria-hidden': 'true' }));
+			}
 			this.buttons.set(action.view, button);
 			this.controls.add(this.hoverService.setupManagedHover(getDefaultHoverDelegate('mouse'), button, () => {
 				const binding = this.keybindingService.lookupKeybinding(action.id)?.getLabel();
@@ -107,6 +128,7 @@ class GraphiteNavigation extends Disposable {
 			{ label: localize('graphite.run', "Run and Debug"), command: 'workbench.view.debug' },
 			{ label: localize('graphite.extensions', "Extensions"), command: 'workbench.view.extensions' },
 			{ label: localize('graphite.assistant', "AI Chat"), command: 'workbench.action.aiChat.open' },
+			{ label: localize('graphite.toggleTheme', "Switch Light / Dark Theme"), command: 'workbench.action.graphite.toggleTheme' },
 			{ label: localize('graphite.views', "All Views"), command: 'workbench.action.openView' },
 			{ label: localize('graphite.commands', "Command Palette"), command: 'workbench.action.showCommands' },
 			{ label: localize('graphite.settings', "Settings"), command: 'workbench.action.openSettings' },

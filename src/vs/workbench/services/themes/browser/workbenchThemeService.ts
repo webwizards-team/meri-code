@@ -389,7 +389,7 @@ export class WorkbenchThemeService extends Disposable implements IWorkbenchTheme
 
 		// update settings schema setting for theme specific settings
 		this._register(this.colorThemeRegistry.onDidChange(async event => {
-			updateColorThemeConfigurationSchemas(event.themes);
+			updateColorThemeConfigurationSchemas(this.filterCuratedColorThemes(event.themes));
 			if (await this.restoreColorTheme()) { // checks if theme from settings exists and is set
 				// restore theme
 				if (this.currentColorTheme.settingsId === ThemeSettingDefaults.COLOR_THEME_DARK && !types.isUndefined(prevColorId) && await this.colorThemeRegistry.findThemeById(prevColorId)) {
@@ -401,7 +401,7 @@ export class WorkbenchThemeService extends Disposable implements IWorkbenchTheme
 			} else if (event.removed.some(t => t.settingsId === this.currentColorTheme.settingsId)) {
 				// current theme is no longer available
 				prevColorId = this.currentColorTheme.id;
-				const defaultTheme = this.colorThemeRegistry.findThemeBySettingsId(ThemeSettingDefaults.COLOR_THEME_DARK);
+				const defaultTheme = this.colorThemeRegistry.findThemeBySettingsId('Meri Code Dark') || this.colorThemeRegistry.findThemeBySettingsId(ThemeSettingDefaults.COLOR_THEME_DARK);
 				await this.setColorTheme(defaultTheme, 'auto');
 			}
 		}));
@@ -469,8 +469,19 @@ export class WorkbenchThemeService extends Disposable implements IWorkbenchTheme
 		return this.currentColorTheme;
 	}
 
+	private filterCuratedColorThemes<T extends IWorkbenchColorTheme>(themes: T[]): T[] {
+		const isCuratedMeriTheme = (theme: IWorkbenchColorTheme) => theme.settingsId === 'Meri Code Dark' || theme.settingsId === 'Meri Code Light';
+		if (!themes.some(isCuratedMeriTheme)) {
+			return themes;
+		}
+		return themes.filter(theme =>
+			isCuratedMeriTheme(theme) ||
+			(!theme.extensionData?.extensionIsBuiltin && !theme.extensionData?.extensionId?.startsWith('vscode.theme-'))
+		);
+	}
+
 	public async getColorThemes(): Promise<IWorkbenchColorTheme[]> {
-		return this.colorThemeRegistry.getThemes();
+		return this.filterCuratedColorThemes(this.colorThemeRegistry.getThemes());
 	}
 
 	public getPreferredColorScheme(): ColorScheme | undefined {

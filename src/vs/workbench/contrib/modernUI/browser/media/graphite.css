@@ -79,28 +79,126 @@
 /* The project bar owns navigation; the native title-bar center remains the file/command entry. */
 .monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) {
 	container-type: inline-size;
+	box-shadow: inset 0 -1px 0 var(--vscode-panel-border, color-mix(in srgb, var(--vscode-foreground) 8%, transparent));
 }
 
 .monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-left {
 	flex: 0 0 auto;
 	width: auto;
-	gap: var(--vscode-spacing-size80);
-	padding-inline-start: var(--vscode-spacing-size120);
+	gap: 6px;
+	padding-inline-start: 10px;
 }
 
 .monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-left > .window-appicon {
 	display: none;
 }
 
+.monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-left > .menubar {
+	order: -2;
+	margin-inline: 0;
+	min-width: 26px;
+	height: 26px;
+	align-items: center;
+}
+
+.monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-left > .menubar.compact > .menubar-menu-button {
+	padding: 0;
+	border-radius: 7px;
+}
+
+.monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-left > .menubar.compact .toolbar-toggle-more {
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border-radius: 7px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-left > .menubar.compact > .menubar-menu-button:hover .toolbar-toggle-more {
+	background: color-mix(in srgb, var(--vscode-foreground) 6%, transparent);
+}
+
 .monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-center {
 	flex: 1 1 auto;
 	width: auto;
 	max-width: none;
+	min-width: 0;
+}
+
+.monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-center > .window-title > .command-center .monaco-action-bar .actions-container {
+	gap: 4px;
+}
+
+.monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-center > .window-title > .command-center .action-label:is(.codicon-arrow-left, .codicon-arrow-right) {
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border-radius: 7px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-center > .window-title > .command-center .action-label:is(.codicon-arrow-left, .codicon-arrow-right):not(.disabled):hover {
+	background: color-mix(in srgb, var(--vscode-foreground) 6%, transparent);
+}
+
+.monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-center > .window-title > .command-center .action-item.command-center-center {
+	height: 26px;
+	width: clamp(190px, 28vw, 440px);
+	max-width: 100%;
+	margin: 0 4px;
+	padding: 0 10px;
+	border-radius: 8px;
+	background-color: color-mix(in srgb, var(--vscode-foreground) 4.5%, var(--vscode-titleBar-activeBackground));
+	border-color: color-mix(in srgb, var(--vscode-foreground) 9%, transparent);
+	transition: background-color 140ms ease-out, border-color 140ms ease-out, box-shadow 140ms ease-out;
+}
+
+.monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-center > .window-title > .command-center .action-item.command-center-center:hover {
+	background-color: color-mix(in srgb, var(--vscode-foreground) 7.5%, var(--vscode-titleBar-activeBackground));
+	border-color: color-mix(in srgb, var(--vscode-foreground) 16%, transparent);
+}
+
+.monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-center > .window-title > .command-center .action-item.command-center-center .action-item.command-center-quick-pick .search-icon {
+	font-size: 13px;
+	opacity: 0.72;
 }
 
 .monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-right {
 	flex: 0 0 auto;
 	width: auto;
+	padding-inline-end: 10px;
+}
+
+.monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-right > .action-toolbar-container .monaco-action-bar .actions-container {
+	gap: 2px;
+}
+
+.monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-right > .action-toolbar-container .monaco-action-bar .action-item > .action-label {
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border-radius: 7px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	opacity: 0.84;
+	transition: background-color 120ms ease-out, color 120ms ease-out, opacity 120ms ease-out;
+}
+
+.monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-right > .action-toolbar-container .monaco-action-bar .action-item > .action-label:hover {
+	opacity: 1;
+	background: color-mix(in srgb, var(--vscode-foreground) 6.5%, transparent);
+}
+
+.monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-right > .action-toolbar-container .monaco-action-bar .action-item > .action-label.checked {
+	opacity: 1;
+	background: color-mix(in srgb, var(--vscode-foreground) 8%, transparent);
 }
 
 .monaco-workbench.graphite-ui .graphite-navigation {
@@ -109,7 +207,7 @@
 	/* Match the native menubar layer above the window drag region. */
 	z-index: 2500;
 	align-items: center;
-	gap: var(--vscode-spacing-size40);
+	gap: 8px;
 	order: -1;
 	-webkit-app-region: no-drag;
 }
@@ -129,26 +227,149 @@
 }
 
 .monaco-workbench.graphite-ui .graphite-nav-button {
-	min-height: 28px;
-	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size80);
+	height: 26px;
+	min-height: 26px;
+	padding: 0 8px;
+	border-radius: 7px;
 	color: var(--vscode-titleBar-activeForeground);
 	font-size: var(--vscode-fontSize-label1);
 	white-space: nowrap;
+	transition: background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out, box-shadow 120ms ease-out;
 }
 
 .monaco-workbench.graphite-ui .graphite-nav-button.graphite-brand {
+	gap: 7px;
+	padding: 0 8px 0 5px;
 	font-weight: var(--vscode-fontWeight-semiBold);
-	margin-inline-end: var(--vscode-spacing-size80);
+	letter-spacing: -0.01em;
+}
+
+.monaco-workbench.graphite-ui .graphite-brand-logo {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	flex-shrink: 0;
+	line-height: 0;
+}
+
+.monaco-workbench.graphite-ui .graphite-brand-logo .ai-chat-mascot {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	flex-shrink: 0;
+	line-height: 0;
+}
+
+.monaco-workbench.graphite-ui .graphite-brand-logo .ai-chat-mascot-wrap,
+.monaco-workbench.graphite-ui .graphite-brand-logo .ai-chat-mascot-fx {
+	position: relative;
+	width: 100%;
+	height: 100%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.monaco-workbench.graphite-ui .graphite-brand-logo .ai-chat-mascot-fx {
+	display: none;
+}
+
+.monaco-workbench.graphite-ui .graphite-brand-logo .ai-chat-mascot-svg {
+	width: 100%;
+	height: 100%;
+	display: block;
+	overflow: visible;
+}
+
+.monaco-workbench.graphite-ui .graphite-brand-logo .ai-chat-mascot,
+.monaco-workbench.graphite-ui .graphite-brand-logo .ai-chat-mascot * {
+	animation: none;
+	transition: none;
+}
+
+.monaco-workbench.graphite-ui .graphite-nav-divider {
+	width: 1px;
+	height: 14px;
+	flex-shrink: 0;
+	background: color-mix(in srgb, var(--vscode-foreground) 12%, transparent);
+}
+
+.monaco-workbench.graphite-ui .graphite-nav-group {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	height: 26px;
+	padding: 2px;
+	box-sizing: border-box;
+	border-radius: 8px;
+	background: color-mix(in srgb, var(--vscode-foreground) 4.5%, transparent);
+	border: var(--vscode-strokeThickness) solid color-mix(in srgb, var(--vscode-foreground) 8%, transparent);
+}
+
+.monaco-workbench.graphite-ui .graphite-nav-group .graphite-nav-button {
+	height: 20px;
+	min-height: 20px;
+	gap: 5px;
+	padding: 0 8px;
+	border-radius: 6px;
+	font-weight: 500;
+	color: var(--vscode-descriptionForeground);
+}
+
+.monaco-workbench.graphite-ui .graphite-nav-group .graphite-nav-button .codicon {
+	font-size: 13px;
+	opacity: 0.85;
 }
 
 .monaco-workbench.graphite-ui .graphite-nav-button:hover,
 .monaco-workbench .graphite-home-button:not(.primary):hover {
-	background: var(--vscode-toolbar-hoverBackground);
+	background: color-mix(in srgb, var(--vscode-foreground) 6%, transparent);
+	color: var(--vscode-titleBar-activeForeground);
+}
+
+.monaco-workbench.graphite-ui .graphite-nav-group .graphite-nav-button:hover .codicon {
+	opacity: 1;
 }
 
 .monaco-workbench.graphite-ui .graphite-nav-button.active {
 	background: var(--vscode-toolbar-activeBackground);
 	border-color: var(--vscode-contrastActiveBorder, transparent);
+}
+
+.monaco-workbench.graphite-ui .graphite-nav-button.graphite-brand.active {
+	background: color-mix(in srgb, var(--vscode-foreground) 7%, transparent);
+	border-color: var(--vscode-contrastActiveBorder, color-mix(in srgb, var(--vscode-foreground) 10%, transparent));
+}
+
+.vs.monaco-workbench.graphite-ui .graphite-nav-group .graphite-nav-button.active {
+	background: #ffffff;
+	color: var(--vscode-foreground);
+	font-weight: 600;
+	border-color: color-mix(in srgb, var(--vscode-foreground) 9%, transparent);
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.vs-dark.monaco-workbench.graphite-ui .graphite-nav-group .graphite-nav-button.active {
+	background: color-mix(in srgb, var(--vscode-foreground) 11%, var(--vscode-titleBar-activeBackground));
+	color: var(--vscode-foreground);
+	font-weight: 600;
+	border-color: color-mix(in srgb, var(--vscode-foreground) 14%, transparent);
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+:is(.hc-black, .hc-light).monaco-workbench.graphite-ui .graphite-nav-group .graphite-nav-button.active {
+	background: var(--vscode-toolbar-activeBackground);
+	color: var(--vscode-foreground);
+	border-color: var(--vscode-contrastActiveBorder);
+}
+
+.monaco-workbench.graphite-ui .graphite-nav-group .graphite-nav-button.active .codicon {
+	opacity: 1;
 }
 
 .monaco-workbench.graphite-ui .graphite-nav-button:focus-visible,
@@ -158,6 +379,11 @@
 }
 
 /* A Home tab flows inside the editor group and scrolls independently of the workbench. */
+.monaco-workbench.graphite-ui .part.editor > .content .editor-group-container:focus,
+.monaco-workbench.graphite-ui .part.editor > .content .editor-group-container.empty.active:focus {
+	outline: none;
+}
+
 .monaco-workbench .graphite-home {
 	container-type: inline-size;
 	overflow: auto;
@@ -165,20 +391,43 @@
 	background: var(--vscode-editor-background);
 	color: var(--vscode-editor-foreground);
 	font-family: inherit;
+	scrollbar-width: thin;
 }
 
 .monaco-workbench .graphite-home-content {
 	max-width: 880px;
 	margin: 0 auto;
-	padding: clamp(24px, 6cqw, 64px);
+	padding: clamp(20px, 4.2cqw, 48px) clamp(20px, 5cqw, 56px);
+}
+
+.monaco-workbench .graphite-home-hero {
+	margin-block-end: var(--vscode-spacing-size240);
 }
 
 .monaco-workbench .graphite-home-masthead {
 	display: flex;
 	align-items: center;
+	justify-content: space-between;
 	flex-wrap: wrap;
-	gap: var(--vscode-spacing-size160);
-	margin-block-end: var(--vscode-spacing-size400);
+	gap: var(--vscode-spacing-size100);
+	margin-block-end: var(--vscode-spacing-size240);
+}
+
+.monaco-workbench .graphite-home-brand {
+	display: inline-flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: var(--vscode-spacing-size120);
+}
+
+.monaco-workbench .graphite-home-theme-chip {
+	padding: 2px 10px;
+	border-radius: var(--vscode-cornerRadius-circle);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, transparent);
+	background: var(--vscode-sideBar-background);
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label2);
+	font-weight: var(--vscode-fontWeight-semiBold);
 }
 
 .monaco-workbench .graphite-home-wordmark {
@@ -195,31 +444,39 @@
 }
 
 .monaco-workbench .graphite-home h1 {
-	margin: 0 0 var(--vscode-spacing-size120);
+	margin: 0 0 var(--vscode-spacing-size80);
 	font-size: var(--vscode-fontSize-heading1);
 	font-weight: var(--vscode-fontWeight-semiBold);
 	overflow-wrap: anywhere;
 }
 
 .monaco-workbench .graphite-home-intro {
-	max-width: 54ch;
+	max-width: 56ch;
 	margin: 0;
 	font-size: var(--vscode-fontSize-body1);
-	line-height: 1.7;
+	line-height: 1.65;
 }
 
 .monaco-workbench .graphite-home-actions {
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--vscode-spacing-size80);
-	margin-block: var(--vscode-spacing-size240) var(--vscode-spacing-size400);
+	margin-block: var(--vscode-spacing-size200) var(--vscode-spacing-size120);
 }
 
 .monaco-workbench .graphite-home-button {
-	min-height: 36px;
-	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+	min-height: 34px;
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size120);
 	text-align: start;
 	font-size: var(--vscode-fontSize-label1);
+	border-radius: var(--vscode-cornerRadius-medium);
+	border-color: color-mix(in srgb, var(--vscode-foreground) 12%, var(--vscode-widget-border, transparent));
+	background: color-mix(in srgb, var(--vscode-sideBar-background) 65%, transparent);
+	transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.monaco-workbench .graphite-home-button:not(.primary):hover {
+	border-color: color-mix(in srgb, var(--vscode-foreground) 22%, var(--vscode-widget-border, transparent));
 }
 
 .monaco-workbench .graphite-home-button.primary {
@@ -235,17 +492,33 @@
 .monaco-workbench .graphite-home-button kbd {
 	font-family: inherit;
 	font-size: var(--vscode-fontSize-label2);
-	opacity: 0.8;
+	opacity: 0.72;
 }
 
 .monaco-workbench .graphite-home-columns {
 	display: grid;
-	grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-	gap: var(--vscode-spacing-size320);
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--vscode-spacing-size160);
+}
+
+.monaco-workbench .graphite-home-section {
+	padding: var(--vscode-spacing-size160);
+	border-radius: var(--vscode-cornerRadius-xLarge, 12px);
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, color-mix(in srgb, var(--vscode-foreground) 10%, transparent));
+	background: color-mix(in srgb, var(--vscode-sideBar-background) 78%, var(--vscode-editor-background));
+}
+
+.monaco-workbench .graphite-home-section-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding-bottom: var(--vscode-spacing-size80);
+	margin-bottom: var(--vscode-spacing-size80);
+	border-bottom: var(--vscode-strokeThickness) solid color-mix(in srgb, var(--vscode-foreground) 8%, transparent);
 }
 
 .monaco-workbench .graphite-home-section h2 {
-	margin: 0 0 var(--vscode-spacing-size120);
+	margin: 0;
 	font-size: var(--vscode-fontSize-body1);
 	font-weight: var(--vscode-fontWeight-semiBold);
 }
@@ -255,6 +528,12 @@
 	flex-wrap: wrap;
 	width: 100%;
 	margin-block: var(--vscode-spacing-size40);
+	border-color: transparent;
+	background: transparent;
+}
+
+.monaco-workbench .graphite-home-section .graphite-home-button:hover {
+	background: var(--vscode-toolbar-hoverBackground);
 }
 
 .monaco-workbench .graphite-home-button-label {
@@ -284,7 +563,7 @@
 	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--vscode-spacing-size80);
-	margin-block-start: var(--vscode-spacing-size400);
+	margin-block-start: var(--vscode-spacing-size240);
 	padding-block-start: var(--vscode-spacing-size160);
 	border-top: var(--vscode-strokeThickness) solid var(--vscode-widget-border, transparent);
 }
@@ -298,6 +577,17 @@
 	.monaco-workbench.graphite-ui .graphite-nav-button:not(.graphite-brand) .graphite-nav-label {
 		display: none;
 	}
+
+	.monaco-workbench.graphite-ui .graphite-nav-group .graphite-nav-button {
+		padding: 0 7px;
+	}
+}
+
+@container (max-width: 820px) {
+	.monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) > .titlebar-container > .titlebar-center > .window-title > .command-center .action-item.command-center-center {
+		width: clamp(110px, 22vw, 220px);
+		padding: 0 8px;
+	}
 }
 
 @container (max-width: 560px) {
@@ -310,10 +600,10 @@
 	}
 }
 
-/* In short windows, reserve the assistant's space for its actions and composer. */
+/* In short windows, keep welcome spacing compact so starters and composer stay visible. */
 @media (max-height: 760px) {
-	.monaco-workbench.graphite-ui .ai-chat .ai-chat-welcome > .ai-chat-mark {
-		display: none;
+	.monaco-workbench.graphite-ui .ai-chat .ai-chat-welcome-hero {
+		margin-bottom: var(--vscode-spacing-size40);
 	}
 }
 
@@ -339,7 +629,10 @@
 	.monaco-workbench.graphite-ui .part.editor > .content .editor-group-container > .title .tabs-container > .tab,
 	.monaco-workbench.graphite-ui .part.activitybar .action-label,
 	.monaco-workbench.graphite-ui .monaco-action-bar .action-label,
-	.monaco-workbench.graphite-ui .monaco-list-row {
+	.monaco-workbench.graphite-ui .monaco-list-row,
+	.monaco-workbench.graphite-ui .graphite-nav-button,
+	.monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) .action-item.command-center-center,
+	.monaco-workbench.graphite-ui .part.titlebar:has(.graphite-navigation) .action-label {
 		transition: none;
 	}
 }
@@ -350,6 +643,9 @@
 
 .monaco-workbench.graphite-ui.monaco-reduce-motion .monaco-list-row,
 .monaco-workbench.graphite-ui.monaco-reduce-motion .monaco-action-bar .action-label,
-.monaco-workbench.graphite-ui.monaco-reduce-motion .part.editor > .content .editor-group-container > .title .tabs-container > .tab {
+.monaco-workbench.graphite-ui.monaco-reduce-motion .part.editor > .content .editor-group-container > .title .tabs-container > .tab,
+.monaco-workbench.graphite-ui.monaco-reduce-motion .graphite-nav-button,
+.monaco-workbench.graphite-ui.monaco-reduce-motion .part.titlebar:has(.graphite-navigation) .action-item.command-center-center,
+.monaco-workbench.graphite-ui.monaco-reduce-motion .part.titlebar:has(.graphite-navigation) .action-label {
 	transition: none;
 }

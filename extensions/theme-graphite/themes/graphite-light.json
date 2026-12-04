@@ -8,7 +8,7 @@
 		"descriptionForeground": "#6b6b6b",
 		"disabledForeground": "#858585",
 		"icon.foreground": "#737373",
-		"focusBorder": "#505050",
+		"focusBorder": "#787886",
 		"errorForeground": "#b5354e",
 		"widget.border": "#e8e8e8",
 		"widget.shadow": "#00000012",
@@ -55,6 +55,7 @@
 		"editorIndentGuide.activeBackground1": "#cccccc",
 		"editorWhitespace.foreground": "#cccccc80",
 		"editorGroup.border": "#e8e8e8",
+		"editorGroup.focusedEmptyBorder": "#00000000",
 		"editorGroup.emptyBackground": "#ffffff",
 		"editorGroupHeader.tabsBackground": "#fafafa",
 		"editorGroupHeader.tabsBorder": "#eeeeee",
@@ -133,7 +134,12 @@
 		"scrollbarSlider.hoverBackground": "#00000028",
 		"scrollbarSlider.activeBackground": "#00000038",
 		"gitDecoration.modifiedResourceForeground": "#92641d", "gitDecoration.addedResourceForeground": "#28755c", "gitDecoration.untrackedResourceForeground": "#28755c", "gitDecoration.deletedResourceForeground": "#b5354e",
-		"editorError.foreground": "#b5354e", "editorWarning.foreground": "#92641d", "editorInfo.foreground": "#31699a"
+		"editorError.foreground": "#b5354e", "editorWarning.foreground": "#92641d", "editorInfo.foreground": "#31699a",
+		"testing.iconPassed": "#28755c",
+		"diffEditor.insertedTextBackground": "#28755c1f",
+		"diffEditor.removedTextBackground": "#b5354e1f",
+		"diffEditor.insertedLineBackground": "#28755c14",
+		"diffEditor.removedLineBackground": "#b5354e14"
 	},
 	"tokenColors": [
 		{ "scope": ["comment", "punctuation.definition.comment"], "settings": { "foreground": "#68758d", "fontStyle": "italic" } },

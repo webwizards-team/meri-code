@@ -1,5 +1,7 @@
 {
   "checks": [
+    "project navigation, real Home editor, recent file, keyboard focus, and native tools",
+    "light default, bundled interface font, and quiet suggestion rows",
     "one primary assistant",
     "configure and test model connection",
     "attach, send, Persian text, and code actions",
@@ -7,9 +9,14 @@
     "error preserves prompt and retry succeeds",
     "cancel an active streamed response",
     "Agent reads a file, proposes an edit, opens diff, applies, and undoes",
+    "neutral dark theme",
     "light theme",
-    "high contrast and keyboard navigation",
-    "narrow viewport and reduced motion"
+    "curated two-theme picker and keyboard navigation",
+    "narrow viewport and reduced motion",
+    "compact density retains the composer and native layout",
+    "first launch in a narrow window keeps all welcome actions visible",
+    "Home reflows at narrow editor widths without horizontal scrolling",
+    "empty startup opens Home, reload restores one Home tab, and native editor splitting works"
   ],
   "requests": 7,
   "toolSteps": 2,

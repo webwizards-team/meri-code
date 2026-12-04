@@ -964,10 +964,33 @@ export class AIChatEditorPresence extends Disposable {
 		}
 
 		const codeStage = dom.append(zoneNode, dom.$('.ai-chat-editor-zone-stage'));
+		const isDeletionOnly = !hunk.addedText && hunk.hasRemovedLines;
+		const showRemovedPreview = hunk.hasRemovedLines && hunk.removedText.length > 0;
+		let removedPre: HTMLElement | undefined;
+		if (showRemovedPreview) {
+			removedPre = dom.append(codeStage, dom.$('pre.ai-chat-editor-zone-removed'));
+			removedPre.style.fontFamily = fontInfo.fontFamily;
+			removedPre.style.fontSize = `${fontInfo.fontSize}px`;
+			removedPre.style.lineHeight = `${lineHeight}px`;
+			const removedLines = hunk.removedText.split(/\r?\n/);
+			const clipped = removedLines.slice(0, 6).map(line => `- ${line}`).join('\n');
+			removedPre.textContent = removedLines.length > 6
+				? `${clipped}\n${localize('aiChat.moreRemovedLines', "… +{0} more removed line(s)", removedLines.length - 6)}`
+				: clipped;
+		}
 		const codePre = dom.append(codeStage, dom.$('pre.ai-chat-editor-zone-code'));
 		codePre.style.fontFamily = fontInfo.fontFamily;
 		codePre.style.fontSize = `${fontInfo.fontSize}px`;
 		codePre.style.lineHeight = `${lineHeight}px`;
+		if (hunk.hasRemovedLines && hunk.addedText) {
+			codePre.classList.add('is-diff-added');
+		}
+		if (isDeletionOnly) {
+			codePre.classList.add('is-deletion-only');
+			if (showRemovedPreview) {
+				codePre.hidden = true;
+			}
+		}
 		const typedSpan = dom.append(codePre, dom.$('span'));
 		const caret = dom.append(codePre, dom.$('span.ai-chat-editor-typing-caret', { 'aria-hidden': 'true' }));
 		caret.style.height = `${Math.max(12, lineHeight - 3)}px`;
@@ -984,11 +1007,11 @@ export class AIChatEditorPresence extends Disposable {
 		}));
 		runner.appendChild(runnerMascot.element);
 
-		const isDeletionOnly = !hunk.addedText && hunk.hasRemovedLines;
-		if (isDeletionOnly) {
-			codePre.classList.add('is-deletion-only');
+		const textToType = hunk.addedText || (isDeletionOnly && !showRemovedPreview ? localize('aiChat.removedLinesPreview', "// Removed line(s)") : '');
+		if (!textToType.length) {
+			caret.hidden = true;
+			runner.hidden = true;
 		}
-		const textToType = hunk.addedText || (isDeletionOnly ? localize('aiChat.removedLinesPreview', "// Removed line(s)") : '');
 		let zoneId = '';
 		const defaultHeaderHeight = 36;
 		const defaultPaddingVertical = 14;
@@ -1011,7 +1034,9 @@ export class AIChatEditorPresence extends Disposable {
 			const stageStyle = dom.getWindow(codeStage).getComputedStyle(codeStage);
 			const stagePad = (parseFloat(stageStyle.paddingTop) || 6) + (parseFloat(stageStyle.paddingBottom) || 6);
 			const borderExtra = 4;
-			const measuredCode = Math.max(lineHeight + 4, Math.ceil(codePre.scrollHeight));
+			const removedHeight = removedPre && !removedPre.hidden ? Math.min(lineHeight * 7 + 8, Math.ceil(removedPre.scrollHeight) + 4) : 0;
+			const addedHeight = codePre.hidden ? 0 : Math.max(lineHeight + 4, Math.ceil(codePre.scrollHeight));
+			const measuredCode = Math.max(lineHeight + 4, removedHeight + addedHeight);
 			const nextHeight = effectiveHeader + stagePad + borderExtra + Math.min(maxCodeHeight, measuredCode);
 			if (nextHeight !== zone.heightInPx) {
 				zone.heightInPx = nextHeight;
