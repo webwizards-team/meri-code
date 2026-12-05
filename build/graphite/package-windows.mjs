@@ -11,11 +11,15 @@ import { createRequire } from 'node:module';
 import { getProductionDependencies } from '../lib/dependencies.ts';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const destination = path.resolve(process.argv[2] || path.join(root, 'artifacts', 'MeriCode-win32-x64'));
+const positional = process.argv.slice(2).filter(arg => !arg.startsWith('--'));
+const flags = new Set(process.argv.slice(2).filter(arg => arg.startsWith('--')));
+const isRelease = flags.has('--release');
+const isPortable = !flags.has('--no-portable');
+const destination = path.resolve(positional[0] || path.join(root, 'artifacts', 'MeriCode-win32-x64'));
 const bundle = path.join(root, '.build', 'graphite-packaged-out');
 const runtime = path.join(root, '.build', 'electron');
 const app = path.join(destination, 'resources', 'app');
-const nativeSource = process.argv[3] ? path.resolve(process.argv[3]) : undefined;
+const nativeSource = positional[1] ? path.resolve(positional[1]) : undefined;
 if (process.platform !== 'win32' || process.arch !== 'x64') { throw new Error('This package script targets Windows x64.'); }
 if (fs.existsSync(destination)) { throw new Error(`Output already exists: ${destination}. Choose a new output directory.`); }
 for (const file of ['main.js', 'vs/workbench/workbench.desktop.main.js', 'vs/workbench/workbench.desktop.main.css', 'vs/code/electron-browser/workbench/workbench.html']) {
@@ -26,13 +30,42 @@ const electronVersion = fs.readFileSync(path.join(runtime, 'version'), 'utf8').t
 if (electronVersion !== packageJSON.nativeBuild.target) { throw new Error(`Electron ${electronVersion} does not match ${packageJSON.nativeBuild.target}.`); }
 fs.mkdirSync(destination, { recursive: true });
 await fs.promises.cp(runtime, destination, { recursive: true, filter: source => path.basename(source) !== 'default_app.asar' });
-await fs.promises.rename(path.join(destination, 'Code - OSS.exe'), path.join(destination, 'Meri Code.exe'));
+const rawExecutable = path.join(destination, 'Code - OSS.exe');
+const targetExecutable = path.join(destination, 'Meri Code.exe');
+if (fs.existsSync(rawExecutable) && !fs.existsSync(targetExecutable)) {
+	await fs.promises.rename(rawExecutable, targetExecutable);
+} else if (fs.existsSync(rawExecutable) && fs.existsSync(targetExecutable)) {
+	await fs.promises.rm(rawExecutable, { force: true });
+}
+if (!fs.existsSync(targetExecutable)) {
+	throw new Error(`Missing Electron executable in ${destination}`);
+}
+try {
+	const require = createRequire(import.meta.url);
+	const rcedit = require('rcedit');
+	await new Promise((resolve, reject) => rcedit(targetExecutable, {
+		icon: path.join(root, 'resources', 'win32', 'code.ico'),
+		'file-version': String(packageJSON.version).replace(/-.*$/, ''),
+		'product-version': String(packageJSON.version).replace(/-.*$/, ''),
+		'version-string': {
+			ProductName: 'Meri Code',
+			FileDescription: 'Meri Code',
+			InternalName: 'Meri Code',
+			OriginalFilename: 'Meri Code.exe',
+			CompanyName: 'Meri Code',
+		},
+	}, err => err ? reject(err) : resolve()));
+} catch (err) {
+	console.warn('Warning: could not update executable metadata via rcedit:', err instanceof Error ? err.message : err);
+}
 fs.mkdirSync(app, { recursive: true });
 await fs.promises.cp(bundle, path.join(app, 'out'), { recursive: true, filter: source => !source.endsWith('.map') && !source.endsWith('nls.metadata.json') });
+const baseProduct = JSON.parse(fs.readFileSync(path.join(root, 'product.json'), 'utf8'));
 const product = {
-	...JSON.parse(fs.readFileSync(path.join(root, 'product.json'), 'utf8')),
+	...baseProduct,
 	nameShort: 'Meri Code', nameLong: 'Meri Code', applicationName: 'meri-code',
-	dataFolderName: '.graphite-test', sharedDataFolderName: '.graphite-test-shared',
+	dataFolderName: isRelease ? (baseProduct.dataFolderName || '.meri-code') : '.graphite-test',
+	sharedDataFolderName: isRelease ? (baseProduct.sharedDataFolderName || '.meri-code-shared') : '.graphite-test-shared',
 	win32MutexName: 'mericode', win32AppUserModelId: 'MeriCode.Editor', urlProtocol: 'meri-code',
 	version: packageJSON.version, date: new Date().toISOString(),
 	commit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
@@ -108,9 +141,11 @@ if (nativeSource) {
 	}
 }
 
-const data = path.join(destination, 'data');
-await fs.promises.mkdir(path.join(data, 'user-data', 'User'), { recursive: true });
-await fs.promises.mkdir(path.join(data, 'extensions'), { recursive: true });
-await fs.promises.writeFile(path.join(data, 'user-data', 'User', 'settings.json'), JSON.stringify({ 'telemetry.telemetryLevel': 'off' }, null, '\t'));
-await fs.promises.writeFile(path.join(destination, 'BUILD-INFO.json'), JSON.stringify({ version: packageJSON.version, electron: electronVersion, built: product.date, commit: product.commit, nativeSource: nativeSource ? 'VS Code 1.149.0-insider d7885d3da4a36d9ce6e51a1ee2d4710883450396 (matching package versions only)' : 'local', nativeCopies }, null, '\t'));
+if (isPortable) {
+	const data = path.join(destination, 'data');
+	await fs.promises.mkdir(path.join(data, 'user-data', 'User'), { recursive: true });
+	await fs.promises.mkdir(path.join(data, 'extensions'), { recursive: true });
+	await fs.promises.writeFile(path.join(data, 'user-data', 'User', 'settings.json'), JSON.stringify({ 'telemetry.telemetryLevel': 'off' }, null, '\t'));
+}
+await fs.promises.writeFile(path.join(destination, 'BUILD-INFO.json'), JSON.stringify({ version: packageJSON.version, electron: electronVersion, built: product.date, commit: product.commit, portable: isPortable, nativeSource: nativeSource ? 'VS Code 1.149.0-insider d7885d3da4a36d9ce6e51a1ee2d4710883450396 (matching package versions only)' : 'local', nativeCopies }, null, '\t'));
 console.log(JSON.stringify({ executable: path.join(destination, 'Meri Code.exe'), dependencies: copied, nativeCopies: nativeCopies.length }));

@@ -1,0 +1,172 @@
+name: Build Windows Executable (.exe)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/**'
+      - 'extensions/**'
+      - 'product.json'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'build/graphite/**'
+      - '.github/workflows/build-win32-exe.yml'
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: build-win32-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Build Meri Code Windows x64 (.exe)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      NPM_ARCH: x64
+      VSCODE_ARCH: x64
+      VSCODE_SKIP_PRELAUNCH: '1'
+      GODEBUG: winreadlinkvolume=1
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Setup pnpm
+        uses: ./.github/actions/setup-pnpm
+
+      - name: Setup Python for native addons
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python setuptools
+        shell: pwsh
+        run: python -m pip install --upgrade pip setuptools
+
+      - name: Restore pnpm store cache
+        id: pnpm-store
+        uses: ./.github/actions/restore-pnpm-store
+        with:
+          key-prefix: pnpm-store-windows
+
+      - name: Install dependencies and build native modules
+        shell: pwsh
+        env:
+          npm_config_arch: ${{ env.NPM_ARCH }}
+          VSCODE_ARCH: ${{ env.VSCODE_ARCH }}
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          FOUNDRY_LOCAL_SKIP_INSTALL: '1'
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          for ($i = 1; $i -le 3; $i++) {
+            pnpm install --frozen-lockfile
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($i -eq 3) { throw "pnpm install failed after 3 attempts" }
+            Write-Host "Retrying pnpm install ($i/3)..."
+            Start-Sleep -Seconds 3
+          }
+
+      - name: Save pnpm store cache
+        if: steps.pnpm-store.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: ./.github/actions/save-pnpm-store
+
+      - name: Setup Electron binary
+        uses: ./.github/actions/setup-electron
+        with:
+          arch: ${{ env.VSCODE_ARCH }}
+          save-cache: 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build client workbench (bundle + nls) and extensions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          pnpm run build-fast-extensions
+          if ($LASTEXITCODE -ne 0) { throw "build-fast-extensions failed" }
+          pnpm run compile-copilot
+          if ($LASTEXITCODE -ne 0) { throw "compile-copilot failed" }
+          node build/next/index.ts bundle --out .build/graphite-packaged-out --minify --nls --target desktop
+          if ($LASTEXITCODE -ne 0) { throw "desktop bundle failed" }
+
+      - name: Package portable and installer distributions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path artifacts/dist | Out-Null
+
+          node build/graphite/package-windows.mjs artifacts/MeriCode-win32-x64 --release
+          if ($LASTEXITCODE -ne 0) { throw "Portable packaging failed" }
+
+          node build/graphite/package-windows.mjs artifacts/MeriCode-win32-x64-install --release --no-portable
+          if ($LASTEXITCODE -ne 0) { throw "Installer staging packaging failed" }
+
+          # Smoke-check native bindings & CLI bootstrap before packaging archives
+          $sqliteNode = Get-ChildItem "artifacts/MeriCode-win32-x64/resources/app/node_modules" -Recurse -Filter "vscode-sqlite3.node" -ErrorAction SilentlyContinue | Select-Object -First 1
+          $policyNode = Get-ChildItem "artifacts/MeriCode-win32-x64/resources/app/node_modules" -Recurse -Filter "vscode-policy-watcher.node" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $sqliteNode) { throw "Missing compiled vscode-sqlite3.node in packaged app" }
+          if (-not $policyNode) { throw "Missing compiled vscode-policy-watcher.node in packaged app" }
+          $env:ELECTRON_ENABLE_LOGGING = '1'
+          & "artifacts/MeriCode-win32-x64/Meri Code.exe" --version --user-data-dir "artifacts/.smoke-user-data"
+          if ($LASTEXITCODE -ne 0) { throw "Packaged Meri Code.exe failed --version check ($LASTEXITCODE)" }
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "artifacts/.smoke-user-data"
+
+          Compress-Archive -Path artifacts/MeriCode-win32-x64/* -DestinationPath artifacts/dist/MeriCode-win32-x64-portable.zip -CompressionLevel Optimal
+
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $iscc = node -e "const path=require('path'); console.log(path.join(path.dirname(path.dirname(require.resolve('innosetup'))), 'bin', 'ISCC.exe'));"
+          & $iscc "/DVersion=$version" "/DRepoDir=$PWD" "/DSourceDir=$PWD\artifacts\MeriCode-win32-x64-install" "/DOutputDir=$PWD\artifacts\dist" "build\graphite\meri-code-setup.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup ISCC.exe failed" }
+
+          Get-ChildItem artifacts/dist
+
+      - name: Upload Windows .exe artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: meri-code-win32-x64
+          path: artifacts/dist/*
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish downloadable GitHub Release (windows-latest)
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tag = "windows-latest"
+          $notes = @(
+            "Automated Windows x64 build for Meri Code ($version) from commit $env:GITHUB_SHA."
+            ""
+            "- **MeriCodeSetup-x64.exe**: Windows per-user installer"
+            "- **MeriCode-win32-x64-portable.zip**: Portable executable bundle (Meri Code.exe)"
+          ) -join "`n"
+          $ErrorActionPreference = 'Continue'
+          gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = 'Stop'
+          if ($exists) {
+            gh release upload $tag "artifacts/dist/MeriCodeSetup-x64.exe" "artifacts/dist/MeriCode-win32-x64-portable.zip" --clobber
+            gh release edit $tag --target $env:GITHUB_SHA --title "Meri Code Windows x64 ($version)" --notes $notes --prerelease
+          } else {
+            gh release create $tag "artifacts/dist/MeriCodeSetup-x64.exe" "artifacts/dist/MeriCode-win32-x64-portable.zip" --target $env:GITHUB_SHA --title "Meri Code Windows x64 ($version)" --notes $notes --prerelease
+          }
+          if ($LASTEXITCODE -ne 0) { throw "GitHub release publish failed ($LASTEXITCODE)" }
