@@ -504,13 +504,13 @@ function parseQuestionOption(raw: unknown): { option: IAIChatQuestionOption; isG
 	let label = rawLabel.trim().slice(0, 140);
 	if (!label) { return undefined; }
 	let recommended = explicitRecommended;
-	const recSuffix = /\s*[\[(](?:recommended|پیشنهادی)[\])]\s*$/i;
+	const recSuffix = /\s*[\[(](?:recommended|\u067E\u06CC\u0634\u0646\u0647\u0627\u062F\u06CC)[\])]\s*$/i;
 	if (recSuffix.test(label)) {
 		recommended = true;
 		label = label.replace(recSuffix, '').trim();
 	}
 	if (!label) { return undefined; }
-	const isGenericOther = /^(?:other|custom|custom answer|none of the above|سایر|پاسخ دلخواه|گزینه دلخواه|غیره)(?:[\s.:…-]+)?$/i.test(label);
+	const isGenericOther = /^(?:other|custom|custom answer|none of the above|\u0633\u0627\u06CC\u0631|\u067E\u0627\u0633\u062E \u062F\u0644\u062E\u0648\u0627\u0647|\u06AF\u0632\u06CC\u0646\u0647 \u062F\u0644\u062E\u0648\u0627\u0647|\u063A\u06CC\u0631\u0647)(?:[\s.:\u2026-]+)?$/i.test(label);
 	return {
 		option: {
 			label,
