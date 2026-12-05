@@ -143,6 +143,10 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			type: 'boolean', default: false, scope: ConfigurationScope.APPLICATION,
 			description: localize('aiChat.dualModelEnabled', "Use separate Planner (orchestrator) and Worker (executor) models in Agent mode."),
 		},
+		'aiChat.teamEnabled': {
+			type: 'boolean', default: false, scope: ConfigurationScope.APPLICATION,
+			description: localize('aiChat.teamEnabled', "Allow Meri (lead agent) to split complex multi-part tasks and delegate subtasks to specialized sub-agents in Agent mode. Off by default to reduce token usage."),
+		},
 		'aiChat.plannerConnection': {
 			...connectionSchema,
 			required: [],

@@ -10,9 +10,16 @@ import { SSEParser } from '../../../../base/common/sseParser.js';
 import { localize } from '../../../../nls.js';
 import type { AIChatApprovalMode, AIChatEffort, AIChatMode } from './aiChatSession.js';
 
+export interface IAIChatImagePart {
+	readonly mimeType: string;
+	readonly base64: string;
+	readonly name?: string;
+}
+
 export interface IAIChatMessage {
 	readonly role: 'user' | 'assistant';
 	readonly content: string;
+	readonly images?: readonly IAIChatImagePart[];
 }
 
 export type AIChatApiFormat = 'auto' | 'openai' | 'responses' | 'anthropic' | 'gemini' | 'ollama' | 'azure';
@@ -344,11 +351,7 @@ export async function requestAIChat(
 		if (effort !== 'default' && !options.reasoningLevels?.includes(effort)) {
 			throw new Error(localize('aiChat.unsupportedEffort', "This reasoning level is not available for the selected model. Choose a level from the model's menu."));
 		}
-		const conversation = messages.map(message => ({ role: message.role, content: message.content }));
-		const body = format === 'anthropic' ? { model, stream, system, max_tokens: options.maxTokens || 4096, messages: conversation, ...(effort !== 'default' ? { thinking: { type: 'adaptive' }, output_config: { effort } } : {}) }
-			: format === 'gemini' ? { systemInstruction: { parts: [{ text: system }] }, contents: conversation.map(message => ({ role: message.role === 'assistant' ? 'model' : 'user', parts: [{ text: message.content }] })), ...(options.maxTokens || effort !== 'default' ? { generationConfig: { ...(options.maxTokens ? { maxOutputTokens: options.maxTokens } : {}), ...(effort !== 'default' ? { thinkingConfig: { thinkingLevel: effort.toUpperCase() } } : {}) } } : {}) }
-				: format === 'responses' ? { model, stream, store: false, instructions: system, input: conversation, ...(options.maxTokens ? { max_output_tokens: options.maxTokens } : {}), ...(effort !== 'default' ? { reasoning: { effort } } : {}) }
-					: { model, stream, messages: [{ role: 'system', content: system }, ...conversation], ...(options.maxTokens ? format === 'ollama' ? { options: { num_predict: options.maxTokens } } : { max_completion_tokens: options.maxTokens } : {}), ...(effort !== 'default' ? format === 'ollama' ? { think: effort === 'none' ? false : effort } : { reasoning_effort: effort } : {}) };
+		const body = buildRequestBody(format, model, stream, system, messages, options, effort);
 		const response = await fetcher(url, {
 			method: 'POST',
 			headers,
@@ -554,10 +557,143 @@ function getSystemPrompt(mode: AIChatMode, approval: AIChatApprovalMode, instruc
 			: approval === 'approve'
 				? 'Safe workspace reads, searches, and diagnostics run automatically; every file edit or new file must still be proposed with write_file or propose_edit for user review in the IDE. '
 				: 'Automatic application is enabled inside this trusted workspace, and you receive an IDE tool result after each applied change so you can continue editing additional files or verify diagnostics. ';
-		base = common + 'You are in Agent mode — work as a senior coding agent inside a workspace IDE, plan your work clearly, and act directly on workspace files instead of giving manual copy-paste code instructions. For any task that involves writing, building, creating, refactoring, or debugging code: (1) start multi-step tasks by calling plan_tasks with 2–6 concise imperative steps (one step marked "in_progress" and others "pending") and keep plan_tasks updated cleanly as you work until every step is "done"; (2) inspect existing files (list_files, search_text, read_file) before changing them; (3) if genuine product, design, or architectural ambiguity would strongly change the solution, call ask_question with 2–4 concise options, mark the strongest default with "recommended":true (the IDE automatically shows a free-text Other input below the options, so never add a generic Other option or ask unnecessary questions when the user request is already clear); (4) whenever you create or edit files, pages, components, or scripts (even if the user did not name a file), choose a clean relative path (such as login.html) and invoke write_file or propose_edit directly — NEVER dump full files into normal code fences telling the user to save it manually; (5) when creating or updating a web page or UI (*.html), open it in the built-in Live Preview with open_preview so the user can test and comment on specific page elements (Ctrl+Shift+C); (6) when the user attaches an "Attached Element Context" / browser element comment, use search_text or read_file with its selector, HTML path, outerHTML, text, and computed CSS to edit the exact source location. Work in small verified steps. ' + approvalInstructions + 'Request ONE tool per response directly in plain text using a fenced ide-tool block containing one JSON object — the IDE executes ide-tool blocks directly and sends back the real IDE tool result; never stop after internal thinking without outputting an ide-tool block or final answer. Available tools: {"tool":"plan_tasks","steps":[{"title":"Step description","status":"pending|in_progress|done|failed|skipped"}]}, {"tool":"ask_question","title":"Optional heading","questions":[{"question":"Clear question","multiSelect":false,"options":[{"label":"Choice A","description":"Optional brief tradeoff","recommended":true},{"label":"Choice B"}]}]}, {"tool":"list_files","path":".","recursive":true}, {"tool":"search_text","query":"search text","path":"."}, {"tool":"read_file","path":"relative/workspace/file"}, {"tool":"diagnostics","path":"relative/workspace/file"}, {"tool":"propose_edit","path":"relative/workspace/file","original":"exact unique existing text","modified":"replacement text"}, {"tool":"write_file","path":"relative/workspace/file","content":"full file content"}, {"tool":"open_preview","path":"relative/workspace/file.html"}. Read an existing non-empty file before modifying it with propose_edit or write_file. Use write_file to create a new file or replace an entire file. Tools are limited to this workspace and local previews; there is no arbitrary remote web execution or file deletion. Unless automatic application is enabled, a file edit proposal requires user review and is NOT an applied change. Tool results arrive in user messages prefixed IDE tool result. After proposing changes (or finishing all edits + preview in automatic mode), mark completed steps done if applicable, concisely explain how to test/verify, and stop. Never invent tool results. Only reply purely in prose for conceptual questions that require no plan, inspection, or file work.';
+		base = common + 'You are in Agent mode — work as a senior coding agent inside a workspace IDE, plan your work clearly, and act directly on workspace files instead of giving manual copy-paste code instructions. For any task that involves writing, building, creating, refactoring, or debugging code: (1) start multi-step tasks by calling plan_tasks with 2–6 concise imperative steps (one step marked "in_progress" and others "pending") and keep plan_tasks updated cleanly as you work until every step is "done"; (2) inspect existing files (list_files, search_text, read_file) before changing them; (3) if genuine product, design, or architectural ambiguity would strongly change the solution, call ask_question with 2–4 concise options, mark the strongest default with "recommended":true (the IDE automatically shows a free-text Other input below the options, so never add a generic Other option or ask unnecessary questions when the user request is already clear); (4) whenever you create or edit files, pages, components, or scripts (even if the user did not name a file), choose a clean relative path (such as login.html) and invoke write_file or propose_edit directly — NEVER dump full files into normal code fences telling the user to save it manually; (5) when creating or updating a web page or UI (*.html), open it in the built-in Live Preview with open_preview so the user can test and comment on specific page elements (Ctrl+Shift+C); (6) when the user attaches an "Attached Element Context" / browser element comment, use search_text or read_file with its selector, HTML path, outerHTML, text, and computed CSS to edit the exact source location. Work in small verified steps. ' + approvalInstructions + 'Request ONE tool per response directly in plain text using a fenced ide-tool block containing one JSON object — the IDE executes ide-tool blocks directly and sends back the real IDE tool result; never stop after internal thinking without outputting an ide-tool block or final answer. Available tools: {"tool":"plan_tasks","steps":[{"title":"Step description","status":"pending|in_progress|done|failed|skipped"}]}, {"tool":"ask_question","title":"Optional heading","questions":[{"question":"Clear question","multiSelect":false,"options":[{"label":"Choice A","description":"Optional brief tradeoff","recommended":true},{"label":"Choice B"}]}]}, {"tool":"list_files","path":".","recursive":true}, {"tool":"search_text","query":"search text","path":"."}, {"tool":"read_file","path":"relative/workspace/file"}, {"tool":"diagnostics","path":"relative/workspace/file"}, {"tool":"propose_edit","path":"relative/workspace/file","original":"exact unique existing text","modified":"replacement text"}, {"tool":"write_file","path":"relative/workspace/file","content":"full file content"}, {"tool":"delete_file","path":"relative/workspace/file"}, {"tool":"rename_file","path":"relative/workspace/old_path","newPath":"relative/workspace/new_path"}, {"tool":"run_command","command":"npm test","cwd":"."}, {"tool":"open_preview","path":"relative/workspace/file.html"}. Read an existing non-empty file before modifying it with propose_edit or write_file. Use write_file to create a new file or replace an entire file. Destructive file actions (delete_file, rename_file) and workspace commands (run_command) run only inside the trusted workspace and require explicit user confirmation unless Full auto is enabled. Unless automatic application is enabled, a file edit proposal requires user review and is NOT an applied change. Tool results arrive in user messages prefixed IDE tool result. After proposing changes (or finishing all edits + preview in automatic mode), mark completed steps done if applicable, concisely explain how to test/verify, and stop. Never invent tool results. Only reply purely in prose for conceptual questions that require no plan, inspection, or file work.';
 	} else {
 		base = common + 'Use fenced code blocks. You are in Chat mode. Explain and suggest; you cannot execute tools. You can only see this conversation and the files explicitly attached by the user.';
 	}
 	const custom = instructions?.trim().slice(0, 8_000);
 	return custom ? `${base}\n\nAdditional custom agent instructions (keep IDE safety and tool formatting rules authoritative):\n${custom}` : base;
+}
+
+export interface IAIChatTeamRosterEntry {
+	readonly id: string;
+	readonly name: string;
+	readonly role: string;
+	readonly instructions?: string;
+}
+
+/** Builds optional orchestrator instructions for Meri when Team Mode is enabled. */
+export function formatAIChatTeamLeadInstructions(teammates: readonly IAIChatTeamRosterEntry[]): string {
+	if (!teammates.length) { return ''; }
+	const roster = teammates.map(member => {
+		const summary = member.instructions?.trim().replace(/\s+/g, ' ').slice(0, 140);
+		return `- id: "${member.id}" (${member.name}, role: ${member.role})${summary ? ` — ${summary}` : ''}`;
+	}).join('\n');
+	return [
+		'Team Orchestration Mode is enabled (you are Lead Coordinator Meri).',
+		'Available sub-agent teammates:',
+		roster,
+		'Work adaptively: for simple questions or tiny single-file edits, work directly without delegating to save tokens and time. For multi-part tasks (exploration across files, parallel UI + logic edits, or dedicated verification), emit ONE delegate_tasks tool call with 1–4 focused subtasks:',
+		'{"tool":"delegate_tasks","tasks":[{"agentId":"scout","title":"Inspect modules","brief":"Exact goal and what to report back","mode":"read","scopePaths":["src/"]},{"agentId":"builder","title":"Implement feature","brief":"Exact change requirements","mode":"edit","scopePaths":["src/feature.ts"]}]}',
+		'Rules for delegate_tasks: (1) use "mode":"read" for exploration/review and "mode":"edit" only for writing/editing; (2) give each "edit" task disjoint relative file/folder paths in scopePaths to avoid write conflicts; (3) read results from delegate_tasks, synthesize clearly, run diagnostics or a verifier pass when appropriate, and distinguish pending proposals awaiting user review from accepted edits.',
+	].join('\n');
+}
+
+/** Builds scoped execution rules for a delegated sub-agent turn. */
+export function formatAIChatSubagentInstructions(agentName: string, role: string, baseInstructions: string, mode: 'read' | 'edit', scopePaths: readonly string[]): string {
+	const scopeText = scopePaths.length ? scopePaths.join(', ') : '.';
+	const canVerifyCommands = mode === 'read' && (role === 'verify' || /\bverif|\btest\b|\baudit\b/i.test(role));
+	return [
+		`You are sub-agent "${agentName}" (role: ${role}), delegated a focused subtask by Lead Coordinator Meri.`,
+		mode === 'read'
+			? (canVerifyCommands
+				? `Verification assignment (explore scope: ${scopeText}). Use list_files, search_text, read_file, diagnostics, and run_command (subject to user confirmation) to verify tests, linters, or builds. Do NOT modify or delete files.`
+				: `Read-only assignment (explore scope: ${scopeText}). Use list_files, search_text, read_file, and diagnostics only. Do NOT modify files or run commands.`)
+			: `Scoped edit assignment (writable scopePaths: ${scopeText}). You may inspect workspace context and run verification commands (run_command), and edit/rename/delete files only within: ${scopeText}.`,
+		'Rules: (1) Work concisely within your assigned subtask; (2) do NOT call delegate_tasks, plan_tasks, or ask_question; (3) return a clear, factual summary citing exact file paths, symbols, diagnostics, and whether edits are pending proposals or applied.',
+		baseInstructions.trim() ? `Specialty guidance: ${baseInstructions.trim().slice(0, 4_000)}` : '',
+	].filter(Boolean).join('\n');
+}
+
+function buildRequestBody(
+	format: Exclude<AIChatApiFormat, 'auto'>,
+	model: string,
+	stream: boolean,
+	system: string,
+	messages: readonly IAIChatMessage[],
+	options: IAIChatProviderOptions,
+	effort: AIChatEffort,
+): Record<string, unknown> {
+	if (format === 'anthropic') {
+		return {
+			model,
+			stream,
+			system,
+			max_tokens: options.maxTokens || 4096,
+			messages: messages.map(message => !message.images?.length
+				? { role: message.role, content: message.content }
+				: {
+					role: message.role,
+					content: [
+						...message.images.map(image => ({ type: 'image', source: { type: 'base64', media_type: image.mimeType, data: image.base64 } })),
+						{ type: 'text', text: message.content || 'See attached image.' },
+					],
+				}),
+			...(effort !== 'default' ? { thinking: { type: 'adaptive' }, output_config: { effort } } : {}),
+		};
+	}
+	if (format === 'gemini') {
+		return {
+			systemInstruction: { parts: [{ text: system }] },
+			contents: messages.map(message => ({
+				role: message.role === 'assistant' ? 'model' : 'user',
+				parts: [
+					...(message.images || []).map(image => ({ inlineData: { mimeType: image.mimeType, data: image.base64 } })),
+					{ text: message.content },
+				],
+			})),
+			...(options.maxTokens || effort !== 'default' ? { generationConfig: { ...(options.maxTokens ? { maxOutputTokens: options.maxTokens } : {}), ...(effort !== 'default' ? { thinkingConfig: { thinkingLevel: effort.toUpperCase() } } : {}) } } : {}),
+		};
+	}
+	if (format === 'responses') {
+		return {
+			model,
+			stream,
+			store: false,
+			instructions: system,
+			input: messages.map(message => !message.images?.length
+				? { role: message.role, content: message.content }
+				: {
+					role: message.role,
+					content: [
+						{ type: message.role === 'assistant' ? 'output_text' : 'input_text', text: message.content || 'See attached image.' },
+						...message.images.map(image => ({ type: 'input_image', image_url: `data:${image.mimeType};base64,${image.base64}` })),
+					],
+				}),
+			...(options.maxTokens ? { max_output_tokens: options.maxTokens } : {}),
+			...(effort !== 'default' ? { reasoning: { effort } } : {}),
+		};
+	}
+	if (format === 'ollama') {
+		return {
+			model,
+			stream,
+			messages: [
+				{ role: 'system', content: system },
+				...messages.map(message => !message.images?.length
+					? { role: message.role, content: message.content }
+					: { role: message.role, content: message.content, images: message.images.map(image => image.base64) }),
+			],
+			...(options.maxTokens ? { options: { num_predict: options.maxTokens } } : {}),
+			...(effort !== 'default' ? { think: effort === 'none' ? false : effort } : {}),
+		};
+	}
+	return {
+		model,
+		stream,
+		messages: [
+			{ role: 'system', content: system },
+			...messages.map(message => !message.images?.length
+				? { role: message.role, content: message.content }
+				: {
+					role: message.role,
+					content: [
+						{ type: 'text', text: message.content || 'See attached image.' },
+						...message.images.map(image => ({ type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.base64}` } })),
+					],
+				}),
+		],
+		...(options.maxTokens ? { max_completion_tokens: options.maxTokens } : {}),
+		...(effort !== 'default' ? { reasoning_effort: effort } : {}),
+	};
 }

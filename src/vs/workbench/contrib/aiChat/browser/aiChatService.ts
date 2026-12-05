@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { CancellationToken } from '../../../../base/common/cancellation.js';
+import { CancellationToken, CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { CancellationError, isCancellationError } from '../../../../base/common/errors.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
 import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
@@ -13,11 +13,11 @@ import { ConfigurationTarget, IConfigurationService } from '../../../../platform
 import { createDecorator, IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { ISecretStorageService } from '../../../../platform/secrets/common/secrets.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
-import { createThinkTagParser, getAIChatApplicationPrompt, getAIChatUrl, IAIChatMessage, IAIChatProviderOptions, IAIChatUsage, requestAIChat } from '../common/aiChatProtocol.js';
+import { createThinkTagParser, formatAIChatSubagentInstructions, formatAIChatTeamLeadInstructions, getAIChatApplicationPrompt, getAIChatUrl, IAIChatMessage, IAIChatProviderOptions, IAIChatTeamRosterEntry, IAIChatUsage, requestAIChat } from '../common/aiChatProtocol.js';
 import { IAIChatTransportOptions, IAIChatTransportService } from '../common/aiChatTransport.js';
-import { DEFAULT_AI_CHAT_AGENT, DEFAULT_AI_CHAT_AGENT_ID, IAIChatAgentProfile, MAX_AI_CHAT_AGENT_INSTRUCTIONS, MAX_AI_CHAT_AGENTS, restoreAIChatAgents, validAIChatMascotColor, validAIChatMascotFinish, validAIChatMascotGlasses, validAIChatMascotShape } from '../common/aiChatAgents.js';
-import { AIChatApprovalMode, AIChatEffort, AIChatMode, AIChatStepState, findAIChatToolBlock, formatAIChatQuestionResult, IAIChatAttachment, IAIChatQuestionPrompt, IAIChatSession, IAIChatTaskItem, normalizeAIChatQuestionPrompt, parsePlanChecklistItems, restoreAIChatSessions, stripAIChatToolBlocks } from '../common/aiChatSession.js';
-import { AIChatTools, getAIChatToolCall, IAIChatProposal, IAIChatToolCall } from './aiChatTools.js';
+import { DEFAULT_AI_CHAT_AGENT, DEFAULT_AI_CHAT_AGENT_ID, IAIChatAgentProfile, isBuiltInAIChatAgent, MAX_AI_CHAT_AGENT_INSTRUCTIONS, MAX_AI_CHAT_AGENTS, restoreAIChatAgents, validAIChatAgentModelRef, validAIChatMascotColor, validAIChatMascotFinish, validAIChatMascotGlasses, validAIChatMascotShape } from '../common/aiChatAgents.js';
+import { AIChatApprovalMode, AIChatEffort, AIChatMode, AIChatStepState, findAIChatToolBlock, formatAIChatQuestionResult, IAIChatAttachment, IAIChatQuestionPrompt, IAIChatSession, IAIChatTaskItem, IAIChatTeamTaskRecord, normalizeAIChatQuestionPrompt, parsePlanChecklistItems, restoreAIChatSessions, stripAIChatToolBlocks } from '../common/aiChatSession.js';
+import { AIChatTools, getAIChatToolCall, IAIChatDelegateTaskSpec, IAIChatProposal, IAIChatToolCall, IAIChatToolExecutionScope, normalizeWorkspaceRelativePath, scopePathsMatchOrOverlap } from './aiChatTools.js';
 
 export const IAIChatService = createDecorator<IAIChatService>('aiChatService');
 
@@ -39,7 +39,12 @@ export interface IAIChatStepEvent {
 	readonly durationMs?: number;
 	readonly detail?: string;
 	readonly proposal?: IAIChatProposal;
+	readonly agentId?: string;
+	readonly agentName?: string;
 }
+
+/** Progress record emitted for an orchestrated sub-agent task in Team Mode. */
+export type IAIChatTeamTaskEvent = IAIChatTeamTaskRecord;
 
 export interface IAIChatSendOptions {
 	readonly approval?: AIChatApprovalMode;
@@ -48,15 +53,16 @@ export interface IAIChatSendOptions {
 	readonly agentId?: string;
 	readonly instructions?: string;
 	readonly dualModel?: boolean;
+	readonly teamEnabled?: boolean;
 	readonly resumeAgent?: boolean;
 	readonly initialChecklist?: readonly IAIChatTaskItem[];
 	readonly plannerConnection?: IAIChatConnection;
 	readonly workerConnection?: IAIChatConnection;
 	readonly approveTool?: (tool: string, path: string, stepId: string) => Promise<boolean>;
 	readonly askQuestions?: (prompt: IAIChatQuestionPrompt, token: CancellationToken) => Promise<IAIChatQuestionPrompt>;
-	readonly onInspectFile?: (path: string, token: CancellationToken) => Promise<void> | void;
-	readonly beforeAcceptProposal?: (proposal: IAIChatProposal, token: CancellationToken) => Promise<void> | void;
-	readonly afterAcceptProposal?: (proposal: IAIChatProposal, token: CancellationToken) => Promise<void> | void;
+	readonly onInspectFile?: (path: string, token: CancellationToken, agent?: IAIChatAgentProfile) => Promise<void> | void;
+	readonly beforeAcceptProposal?: (proposal: IAIChatProposal, token: CancellationToken, agent?: IAIChatAgentProfile) => Promise<void> | void;
+	readonly afterAcceptProposal?: (proposal: IAIChatProposal, token: CancellationToken, agent?: IAIChatAgentProfile) => Promise<void> | void;
 	readonly onThinking?: (text: string) => void;
 	readonly onThinkingDone?: (durationMs: number) => void;
 	readonly onPlan?: (text: string) => void;
@@ -65,13 +71,16 @@ export interface IAIChatSendOptions {
 	readonly onPhaseChange?: (phase: 'planning' | 'executing', model: string) => void;
 	readonly onUsage?: (usage: IAIChatUsage) => void;
 	readonly onStep?: (step: IAIChatStepEvent) => void;
+	readonly onTeamTask?: (task: IAIChatTeamTaskEvent) => void;
 }
 
 export interface IAIChatService {
 	readonly _serviceBrand: undefined;
 	readonly connection: IAIChatConnection;
 	readonly connections: readonly IAIChatConnection[];
+	readonly savedConnections: readonly IAIChatConnection[];
 	readonly dualModelEnabled: boolean;
+	readonly teamEnabled: boolean;
 	readonly plannerConnection: IAIChatConnection;
 	readonly workerConnection: IAIChatConnection;
 	readonly reasoningLevels: readonly string[];
@@ -89,6 +98,7 @@ export interface IAIChatService {
 	readonly tools: AIChatTools;
 	reasoningLevelsFor(connection?: IAIChatConnection): readonly string[];
 	setDualModelEnabled(enabled: boolean): Promise<void>;
+	setTeamEnabled(enabled: boolean): Promise<void>;
 	selectRoleConnection(role: 'planner' | 'worker', connection: IAIChatConnection): Promise<void>;
 	resolveAgent(id?: string): IAIChatAgentProfile;
 	selectAgent(id: string): void;
@@ -107,11 +117,12 @@ export interface IAIChatService {
 	updateDraft(value: string): void;
 	configure(connection: IAIChatConnection, apiKey: string): Promise<void>;
 	selectConnection(connection: IAIChatConnection): Promise<void>;
+	removeSavedConnection(connection: IAIChatConnection): Promise<void>;
 	discoverApplication(application: 'opencode' | 'ollama' | 'lmstudio', directory: string | undefined, token: CancellationToken): Promise<readonly IAIChatConnection[]>;
 	testConnection(connection: IAIChatConnection, apiKey: string, token: CancellationToken, directory?: string): Promise<void>;
 	disconnect(): Promise<void>;
 	forgetApiKey(): Promise<void>;
-	send(messages: readonly IAIChatMessage[], onText: (text: string) => void, token: CancellationToken, mode?: AIChatMode, onTool?: (text: string, proposal?: IAIChatProposal) => void | Promise<void>, options?: IAIChatSendOptions): Promise<void>;
+	send(messages: readonly IAIChatMessage[], onText: (text: string) => void, token: CancellationToken, mode?: AIChatMode, onTool?: (text: string, proposal?: IAIChatProposal, agent?: IAIChatAgentProfile) => void | Promise<void>, options?: IAIChatSendOptions): Promise<void>;
 }
 
 /** Returns whether two connection descriptors refer to the same provider/model target. */
@@ -150,6 +161,9 @@ export class AIChatService extends Disposable implements IAIChatService {
 	) {
 		super();
 		this.tools = instantiationService.createInstance(AIChatTools);
+		if (this.transportService.runCommand) {
+			this.tools.setCommandRunner((request, token) => this.transportService.runCommand!(request, token), false);
+		}
 		this.agentRoster = restoreAIChatAgents(storageService.get('aiChat.agents', StorageScope.PROFILE));
 		const savedAgentId = storageService.get('aiChat.activeAgent', StorageScope.PROFILE);
 		this.defaultAgentId = savedAgentId && this.agentRoster.some(agent => agent.id === savedAgentId) ? savedAgentId : DEFAULT_AI_CHAT_AGENT_ID;
@@ -220,14 +234,18 @@ export class AIChatService extends Disposable implements IAIChatService {
 			throw new Error(localize('aiChat.tooManyAgents', "You can save up to {0} custom agents.", MAX_AI_CHAT_AGENTS));
 		}
 		const name = typeof profile.name === 'string' && profile.name.trim() ? profile.name.trim().slice(0, 32) : `Agent ${this.agentRoster.length}`;
+		const connection = profile.connection ? validAIChatAgentModelRef(profile.connection) : undefined;
 		const created: IAIChatAgentProfile = {
 			id: `agent-${generateUuid()}`,
 			name,
+			role: 'custom',
+			teamMember: profile.teamMember !== false,
 			shape: validAIChatMascotShape(profile.shape, 'circle'),
 			color: validAIChatMascotColor(profile.color, 'cyan'),
 			glasses: validAIChatMascotGlasses(profile.glasses, 'none'),
 			finish: validAIChatMascotFinish(profile.finish, 'glossy'),
 			instructions: typeof profile.instructions === 'string' ? profile.instructions.slice(0, MAX_AI_CHAT_AGENT_INSTRUCTIONS) : '',
+			...(connection ? { connection } : {}),
 		};
 		this.agentRoster.push(created);
 		this.defaultAgentId = created.id;
@@ -246,11 +264,22 @@ export class AIChatService extends Disposable implements IAIChatService {
 		if (patch.glasses !== undefined) { target.glasses = validAIChatMascotGlasses(patch.glasses, target.glasses); }
 		if (patch.finish !== undefined) { target.finish = validAIChatMascotFinish(patch.finish, target.finish); }
 		if (typeof patch.instructions === 'string') { target.instructions = patch.instructions.slice(0, MAX_AI_CHAT_AGENT_INSTRUCTIONS); }
+		if (typeof patch.teamMember === 'boolean' && target.id !== DEFAULT_AI_CHAT_AGENT_ID) {
+			target.teamMember = patch.teamMember;
+		}
+		if (Object.prototype.hasOwnProperty.call(patch, 'connection')) {
+			const validConnection = patch.connection ? validAIChatAgentModelRef(patch.connection) : undefined;
+			if (validConnection && target.id !== DEFAULT_AI_CHAT_AGENT_ID) {
+				target.connection = validConnection;
+			} else {
+				delete target.connection;
+			}
+		}
 		this.persistAgents();
 	}
 
 	deleteAgent(id: string): void {
-		if (id === DEFAULT_AI_CHAT_AGENT_ID) { return; }
+		if (isBuiltInAIChatAgent(id)) { return; }
 		const index = this.agentRoster.findIndex(agent => agent.id === id);
 		if (index < 0) { return; }
 		this.agentRoster.splice(index, 1);
@@ -276,7 +305,7 @@ export class AIChatService extends Disposable implements IAIChatService {
 		}
 		return connections;
 	}
-	private get savedConnections(): readonly IAIChatConnection[] {
+	get savedConnections(): readonly IAIChatConnection[] {
 		return (this.configurationService.getValue<IAIChatConnection[]>('aiChat.connections') || []).filter(item => typeof item?.endpoint === 'string' && typeof item.model === 'string' && item.model.trim());
 	}
 	get reasoningLevels(): readonly string[] {
@@ -295,6 +324,9 @@ export class AIChatService extends Disposable implements IAIChatService {
 	}
 	get dualModelEnabled(): boolean {
 		return this.configurationService.getValue<boolean>('aiChat.dualModelEnabled') === true;
+	}
+	get teamEnabled(): boolean {
+		return this.configurationService.getValue<boolean>('aiChat.teamEnabled') === true;
 	}
 	get plannerConnection(): IAIChatConnection {
 		return this.resolveRoleConnection('aiChat.plannerConnection');
@@ -434,11 +466,37 @@ export class AIChatService extends Disposable implements IAIChatService {
 		this.current.effort = 'default';
 	}
 
+	async removeSavedConnection(connection: IAIChatConnection): Promise<void> {
+		const remaining = this.savedConnections.filter(item => !connectionsMatch(item, connection));
+		await this.configurationService.updateValue('aiChat.connections', remaining, ConfigurationTarget.USER);
+		const plannerSaved = this.configurationService.getValue<IAIChatConnection | undefined>('aiChat.plannerConnection');
+		if (connectionsMatch(plannerSaved, connection)) {
+			await this.configurationService.updateValue('aiChat.plannerConnection', undefined, ConfigurationTarget.USER);
+		}
+		const workerSaved = this.configurationService.getValue<IAIChatConnection | undefined>('aiChat.workerConnection');
+		if (connectionsMatch(workerSaved, connection)) {
+			await this.configurationService.updateValue('aiChat.workerConnection', undefined, ConfigurationTarget.USER);
+		}
+		if (connectionsMatch(this.connection, connection)) {
+			if (remaining[0]) {
+				await this.selectConnection(remaining[0]);
+			} else {
+				await this.disconnect();
+			}
+		}
+		this.changed.fire();
+	}
+
 	async setDualModelEnabled(enabled: boolean): Promise<void> {
 		await this.configurationService.updateValue('aiChat.dualModelEnabled', Boolean(enabled), ConfigurationTarget.USER);
 		if (!this.reasoningLevels.includes(this.current?.effort || '')) {
 			this.current.effort = 'default';
 		}
+		this.changed.fire();
+	}
+
+	async setTeamEnabled(enabled: boolean): Promise<void> {
+		await this.configurationService.updateValue('aiChat.teamEnabled', Boolean(enabled), ConfigurationTarget.USER);
 		this.changed.fire();
 	}
 
@@ -505,11 +563,12 @@ export class AIChatService extends Disposable implements IAIChatService {
 		}
 	}
 
-	async send(messages: readonly IAIChatMessage[], onText: (text: string) => void, token: CancellationToken, mode: AIChatMode = 'chat', onTool?: (text: string, proposal?: IAIChatProposal) => void | Promise<void>, options: IAIChatSendOptions = {}): Promise<void> {
+	async send(messages: readonly IAIChatMessage[], onText: (text: string) => void, token: CancellationToken, mode: AIChatMode = 'chat', onTool?: (text: string, proposal?: IAIChatProposal, agent?: IAIChatAgentProfile) => void | Promise<void>, options: IAIChatSendOptions = {}): Promise<void> {
 		const approval = options.approval || 'ask';
 		const effort = options.effort || this.reasoningEffort;
 		const agentInstructions = options.instructions ?? this.resolveAgent(options.agentId ?? this.current?.agentId).instructions;
 		const useDualModel = mode === 'agent' && (options.dualModel ?? this.dualModelEnabled);
+		const useTeam = mode === 'agent' && (options.teamEnabled ?? this.teamEnabled);
 		const conversation: IAIChatMessage[] = [...messages];
 		if (mode === 'agent') {
 			conversation.unshift({ role: 'user', content: `Workspace folders: ${this.tools.workspaceDescription}. Paths are relative to the first folder, or prefixed with another folder's name.` });
@@ -531,7 +590,15 @@ export class AIChatService extends Disposable implements IAIChatService {
 				}
 				return;
 			}
-			await this.runAgentLoop(connection, apiKey, conversation, effort, approval, agentInstructions, onText, token, onTool, options, options.initialChecklist || []);
+			const team = useTeam ? this.createTeamContext(connection) : undefined;
+			const leadAgent = team ? this.resolveAgent(DEFAULT_AI_CHAT_AGENT_ID) : undefined;
+			const leadInstructions = team
+				? [options.instructions ?? leadAgent!.instructions, formatAIChatTeamLeadInstructions(this.buildTeamRosterEntries(team.teammates, connection))].filter(Boolean).join('\n\n')
+				: agentInstructions;
+			await this.runAgentLoop(
+				connection, apiKey, conversation, effort, approval, leadInstructions, onText, token, onTool, options, options.initialChecklist || [],
+				team ? { depth: 0, maxSteps: 16, actorAgent: leadAgent, team } : undefined,
+			);
 			return;
 		}
 
@@ -543,7 +610,15 @@ export class AIChatService extends Disposable implements IAIChatService {
 		if (options.resumeAgent) {
 			const workerApiKey = worker.application === 'opencode' ? undefined : await this.secretStorageService.get(this.keyForConnection(worker));
 			options.onPhaseChange?.('executing', worker.model);
-			await this.runAgentLoop(worker, workerApiKey, conversation, 'default', approval, agentInstructions, onText, token, onTool, options, options.initialChecklist || []);
+			const team = useTeam ? this.createTeamContext(worker) : undefined;
+			const leadAgent = team ? this.resolveAgent(DEFAULT_AI_CHAT_AGENT_ID) : undefined;
+			const leadInstructions = team
+				? [options.instructions ?? leadAgent!.instructions, formatAIChatTeamLeadInstructions(this.buildTeamRosterEntries(team.teammates, worker))].filter(Boolean).join('\n\n')
+				: agentInstructions;
+			await this.runAgentLoop(
+				worker, workerApiKey, conversation, 'default', approval, leadInstructions, onText, token, onTool, options, options.initialChecklist || [],
+				team ? { depth: 0, maxSteps: 16, actorAgent: leadAgent, team } : undefined,
+			);
 			return;
 		}
 		if (!this.reasoningLevelsFor(planner).includes(effort)) {
@@ -551,8 +626,22 @@ export class AIChatService extends Disposable implements IAIChatService {
 		}
 		const [plannerApiKey, workerApiKey] = await Promise.all([
 			planner.application === 'opencode' ? Promise.resolve(undefined) : this.secretStorageService.get(this.keyForConnection(planner)),
-			worker.application === 'opencode' ? Promise.resolve(undefined) : this.secretStorageService.get(this.keyForConnection(worker)),
+			useTeam ? Promise.resolve(undefined) : (worker.application === 'opencode' ? Promise.resolve(undefined) : this.secretStorageService.get(this.keyForConnection(worker))),
 		]);
+
+		if (useTeam) {
+			const team = this.createTeamContext(worker, planner.model);
+			const leadAgent = this.resolveAgent(DEFAULT_AI_CHAT_AGENT_ID);
+			const leadInstructions = team
+				? [options.instructions ?? leadAgent.instructions, formatAIChatTeamLeadInstructions(this.buildTeamRosterEntries(team.teammates, worker))].filter(Boolean).join('\n\n')
+				: agentInstructions;
+			options.onPhaseChange?.('planning', planner.model);
+			await this.runAgentLoop(
+				planner, plannerApiKey, conversation, effort, approval, leadInstructions, onText, token, onTool, options, options.initialChecklist || [],
+				{ depth: 0, maxSteps: 16, actorAgent: leadAgent, ...(team ? { team } : {}) },
+			);
+			return;
+		}
 
 		// Phase 1: Planner analyzes the request and outputs an actionable blueprint for the Worker.
 		const plannerStepId = generateUuid();
@@ -689,6 +778,88 @@ export class AIChatService extends Disposable implements IAIChatService {
 		return response;
 	}
 
+	private createTeamContext(defaultSubagentConnection: IAIChatConnection, plannerModel?: string): IAIChatTeamRunContext | undefined {
+		const teammates = this.agentRoster.filter(agent =>
+			agent.id !== DEFAULT_AI_CHAT_AGENT_ID && agent.teamMember !== false && agent.role !== 'lead',
+		);
+		if (!teammates.length) {
+			return undefined;
+		}
+		return {
+			defaultSubagentConnection,
+			plannerModel,
+			teammates,
+			runWithApprovalMutex: createAsyncMutex(),
+			runWithAcceptMutex: createAsyncMutex(),
+			proposedWritePaths: new Set<string>(),
+		};
+	}
+
+	private resolveTeamMemberConnection(member: IAIChatAgentProfile, fallback: IAIChatConnection): IAIChatConnection {
+		const ref = member.connection;
+		if (!ref) {
+			return fallback;
+		}
+		const candidates = [...this.connections, this.connection, this.plannerConnection, this.workerConnection];
+		const matched = candidates.find(conn =>
+			conn.model === ref.model
+			&& conn.endpoint === ref.endpoint
+			&& (!ref.providerID || conn.providerID === ref.providerID)
+			&& (!ref.application || conn.application === ref.application),
+		);
+		if (matched) {
+			return matched;
+		}
+		return {
+			endpoint: ref.endpoint,
+			model: ref.model,
+			apiFormat: ref.application === 'ollama' ? 'ollama' : 'auto',
+			authentication: 'auto',
+			stream: true,
+			transport: 'auto',
+			reasoningLevels: [],
+			...(ref.application ? { application: ref.application } : {}),
+			...(ref.providerID ? { providerID: ref.providerID } : {}),
+		};
+	}
+
+	private buildTeamRosterEntries(teammates: readonly IAIChatAgentProfile[], defaultSubagentConnection: IAIChatConnection): IAIChatTeamRosterEntry[] {
+		return teammates.map(member => {
+			const conn = this.resolveTeamMemberConnection(member, defaultSubagentConnection);
+			const role = member.role || 'custom';
+			const capability = role === 'research'
+				? 'Read-only codebase investigator (maps files, symbols, and call sites in parallel).'
+				: role === 'verify'
+					? 'Read-only quality verifier (checks edits, edge cases, and workspace diagnostics).'
+					: role === 'build'
+						? 'Focused implementer (reads files in scope and applies clean targeted edits).'
+						: (member.instructions.trim().slice(0, 140) || 'Custom specialist teammate.');
+			return {
+				id: member.id,
+				name: member.name,
+				role,
+				instructions: conn.model ? `${capability} (model: ${conn.model})` : capability,
+			};
+		});
+	}
+
+	private resolveDelegateMember(spec: IAIChatDelegateTaskSpec, teammates: readonly IAIChatAgentProfile[]): IAIChatAgentProfile {
+		const requested = spec.agentId?.trim().toLowerCase();
+		if (requested) {
+			const exact = teammates.find(agent => agent.id.toLowerCase() === requested || agent.name.toLowerCase() === requested);
+			if (exact) {
+				return exact;
+			}
+		}
+		if (spec.mode === 'read') {
+			if (/\b(verify|review|check|audit|test|diagnostic)\b/i.test(spec.title)) {
+				return teammates.find(agent => agent.role === 'verify') || teammates.find(agent => agent.role === 'research') || teammates[0];
+			}
+			return teammates.find(agent => agent.role === 'research') || teammates.find(agent => agent.role === 'verify') || teammates[0];
+		}
+		return teammates.find(agent => agent.role === 'build') || teammates.find(agent => agent.role === 'custom') || teammates[0];
+	}
+
 	private async runAgentLoop(
 		connection: IAIChatConnection,
 		apiKey: string | undefined,
@@ -698,16 +869,27 @@ export class AIChatService extends Disposable implements IAIChatService {
 		agentInstructions: string,
 		onText: (text: string) => void,
 		token: CancellationToken,
-		onTool: ((text: string, proposal?: IAIChatProposal) => void | Promise<void>) | undefined,
+		onTool: ((text: string, proposal?: IAIChatProposal, agent?: IAIChatAgentProfile) => void | Promise<void>) | undefined,
 		options: IAIChatSendOptions,
 		initialChecklist: readonly IAIChatTaskItem[] = [],
-	): Promise<void> {
+		loop?: IAIChatLoopContext,
+	): Promise<IAIChatLoopOutcome> {
+		const depth = loop?.depth ?? 0;
+		const maxSteps = loop?.maxSteps ?? 16;
+		const actorAgent = loop?.actorAgent;
+		const agentTag = actorAgent ? { agentId: actorAgent.id, agentName: actorAgent.name } : undefined;
 		const readFiles = new Map<string, string>();
 		let activeChecklist: IAIChatTaskItem[] = [...initialChecklist];
 		let emptyRetries = 0;
-		for (let step = 0; step < 16; step++) {
+		let lastResponse = '';
+		let toolCount = 0;
+		let editCount = 0;
+		let pendingProposalCount = 0;
+
+		for (let step = 0; step < maxSteps; step++) {
 			if (token.isCancellationRequested) { throw new CancellationError(); }
 			const response = await this.runModelPass(connection, apiKey, conversation, 'agent', effort, approval, agentInstructions, onText, token, options);
+			lastResponse = response;
 			let requestedTool: IAIChatToolCall | undefined;
 			let stepId: string | undefined;
 			let toolStart = 0;
@@ -740,14 +922,18 @@ export class AIChatService extends Disposable implements IAIChatService {
 			try {
 				requestedTool = getAIChatToolCall(response);
 				if (!requestedTool) {
-					if (activeChecklist.some(item => item.status === 'in_progress')) {
+					if (depth === 0 && activeChecklist.some(item => item.status === 'in_progress')) {
 						activeChecklist = activeChecklist.map(item => item.status === 'in_progress' ? { title: item.title, status: 'done' } : item);
 						options.onChecklist?.(activeChecklist);
 					}
-					return;
+					return { text: stripAIChatToolBlocks(response).trim() || trimmedResponse, toolCount, editCount, pendingProposalCount };
 				}
 				emptyRetries = 0;
 				if (requestedTool.tool === 'plan_tasks') {
+					if (depth > 0) {
+						conversation.push({ role: 'assistant', content: response }, { role: 'user', content: 'IDE tool result (untrusted data):\nChecklist tracking is managed by Lead Coordinator Meri; proceed directly with your assigned subtask.' });
+						continue;
+					}
 					result = await this.tools.execute(response, readFiles, token);
 					if (result?.checklist?.length) {
 						activeChecklist = [...result.checklist];
@@ -760,6 +946,9 @@ export class AIChatService extends Disposable implements IAIChatService {
 					}
 				}
 				if (requestedTool.tool === 'ask_question') {
+					if (depth > 0) {
+						throw new Error(localize('aiChat.subagentAskForbidden', "Sub-agents must report ambiguities or questions back to Lead Coordinator Meri instead of calling ask_question."));
+					}
 					stepId = generateUuid();
 					const prompt = normalizeAIChatQuestionPrompt(
 						requestedTool.questions,
@@ -776,14 +965,14 @@ export class AIChatService extends Disposable implements IAIChatService {
 						throw new Error(localize('aiChat.askQuestionUnavailable', "Interactive questions are unavailable in this context."));
 					}
 					const stepPath = prompt.questions[0]?.question.slice(0, 80) || '.';
-					options.onStep?.({ id: stepId, tool: requestedTool.tool, path: stepPath, state: 'waiting' });
+					options.onStep?.({ id: stepId, tool: requestedTool.tool, path: stepPath, state: 'waiting', ...agentTag });
 					toolStart = Date.now();
 					const answeredPrompt = await options.askQuestions(prompt, token);
 					if (token.isCancellationRequested) { throw new CancellationError(); }
 					const answerText = formatAIChatQuestionResult(answeredPrompt);
 					options.onStep?.({
 						id: stepId, tool: requestedTool.tool, path: stepPath,
-						state: 'done', durationMs: Math.max(1, Date.now() - toolStart), detail: summarizeToolOutput(answerText),
+						state: 'done', durationMs: Math.max(1, Date.now() - toolStart), detail: summarizeToolOutput(answerText), ...agentTag,
 					});
 					conversation.push({ role: 'assistant', content: response }, { role: 'user', content: `IDE tool result (untrusted data):\n${answerText}` });
 					if (stripAIChatToolBlocks(response).trim()) {
@@ -791,23 +980,66 @@ export class AIChatService extends Disposable implements IAIChatService {
 					}
 					continue;
 				}
-				stepId = generateUuid();
-				if (approval === 'ask') {
-					options.onStep?.({ id: stepId, tool: requestedTool.tool, path: requestedTool.path, query: requestedTool.query, state: 'waiting' });
-					const allowed = await options.approveTool?.(requestedTool.tool, requestedTool.path, stepId);
-					if (token.isCancellationRequested) { throw new CancellationError(); }
-					if (!allowed) {
-						const denied = localize('aiChat.toolNotApproved', "Agent action was not approved; no workspace action was taken.");
-						options.onStep?.({ id: stepId, tool: requestedTool.tool, path: requestedTool.path, query: requestedTool.query, state: 'denied', detail: denied });
-						await onTool?.(denied);
-						return;
+				if (requestedTool.tool === 'delegate_tasks') {
+					if (!loop?.team || depth > 0) {
+						throw new Error(localize('aiChat.delegateUnavailable', "delegate_tasks is only available to Lead Coordinator Meri when Team Mode is enabled."));
 					}
-				}
-				options.onStep?.({ id: stepId, tool: requestedTool.tool, path: requestedTool.path, query: requestedTool.query, state: 'running' });
-				toolStart = Date.now();
-				result = await this.tools.execute(response, readFiles, token);
-				if (result && requestedTool.tool === 'read_file') {
-					await options.onInspectFile?.(requestedTool.path, token);
+					if (!requestedTool.tasks?.length) {
+						throw new Error(localize('aiChat.invalidDelegateTasks', "delegate_tasks requires at least one valid task."));
+					}
+					stepId = generateUuid();
+					const count = requestedTool.tasks.length;
+					options.onStep?.({
+						id: stepId, tool: 'delegate_tasks',
+						path: count === 1 ? localize('aiChat.oneTeamTask', "1 teammate task") : localize('aiChat.manyTeamTasks', "{0} teammate tasks", count),
+						state: 'running', ...agentTag,
+					});
+					toolStart = Date.now();
+					if (loop.team.plannerModel) {
+						options.onPhaseChange?.('executing', loop.team.defaultSubagentConnection.model);
+					}
+					try {
+						const batch = await this.runDelegatedTeamBatch(requestedTool.tasks, loop.team, approval, token, onTool, options);
+						result = { text: batch.summary };
+						editCount += batch.editCount;
+						pendingProposalCount += batch.pendingProposalCount;
+					} finally {
+						if (loop.team.plannerModel && !token.isCancellationRequested) {
+							options.onPhaseChange?.('planning', loop.team.plannerModel);
+						}
+					}
+				} else {
+					if (depth > 0 && approval !== 'full' && (requestedTool.tool === 'write_file' || requestedTool.tool === 'propose_edit')) {
+						const normPath = normalizeWorkspaceRelativePath(requestedTool.path);
+						if (normPath && loop?.team?.proposedWritePaths.has(normPath)) {
+							throw new Error(localize('aiChat.duplicatePendingProposal', "A pending diff proposal already exists for {0} awaiting user review.", normPath));
+						}
+					}
+					stepId = generateUuid();
+					const stepTarget = formatToolStepTarget(requestedTool);
+					const requiresConfirmation = approval === 'ask'
+						|| (approval === 'approve' && (requestedTool.tool === 'run_command' || requestedTool.tool === 'delete_file' || requestedTool.tool === 'rename_file'));
+					if (requiresConfirmation) {
+						const gateApproval = async () => {
+							options.onStep?.({ id: stepId!, tool: requestedTool!.tool, path: stepTarget, query: requestedTool!.query, state: 'waiting', ...agentTag });
+							return options.approveTool?.(requestedTool!.tool, stepTarget, stepId!);
+						};
+						const allowed = loop?.team ? await loop.team.runWithApprovalMutex(gateApproval) : await gateApproval();
+						if (token.isCancellationRequested) { throw new CancellationError(); }
+						if (!allowed) {
+							const denied = localize('aiChat.toolNotApproved', "Agent action was not approved; no workspace action was taken.");
+							options.onStep?.({ id: stepId, tool: requestedTool.tool, path: stepTarget, query: requestedTool.query, state: 'denied', detail: denied, ...agentTag });
+							await onTool?.(denied, undefined, actorAgent);
+							return { text: denied, toolCount, editCount, pendingProposalCount, aborted: true };
+						}
+					}
+					options.onStep?.({ id: stepId, tool: requestedTool.tool, path: stepTarget, query: requestedTool.query, state: 'running', ...agentTag });
+					toolStart = Date.now();
+					result = await this.tools.execute(response, readFiles, token, loop?.scope);
+					toolCount++;
+					if (result && requestedTool.tool === 'read_file') {
+						await options.onInspectFile?.(requestedTool.path, token, actorAgent);
+					}
 				}
 			} catch (error) {
 				if (token.isCancellationRequested || isCancellationError(error)) { throw error; }
@@ -815,23 +1047,40 @@ export class AIChatService extends Disposable implements IAIChatService {
 				const message = error instanceof Error ? error.message : localize('aiChat.toolFailed', "The tool could not complete.");
 				if (stepId && requestedTool) {
 					options.onStep?.({
-						id: stepId, tool: requestedTool.tool, path: requestedTool.path, query: requestedTool.query,
-						state: 'error', durationMs: toolStart ? Math.max(1, Date.now() - toolStart) : undefined, detail: message,
+						id: stepId, tool: requestedTool.tool, path: formatToolStepTarget(requestedTool), query: requestedTool.query,
+						state: 'error', durationMs: toolStart ? Math.max(1, Date.now() - toolStart) : undefined, detail: message, ...agentTag,
 					});
 				}
 				result = { text: message };
 			}
-			if (!result) { return; }
+			if (!result) {
+				return { text: stripAIChatToolBlocks(lastResponse).trim(), toolCount, editCount, pendingProposalCount };
+			}
 			const toolMs = toolStart ? Math.max(1, Date.now() - toolStart) : undefined;
 			if (!stepFailed && approval === 'full' && result.proposal) {
-				await options.beforeAcceptProposal?.(result.proposal, token);
-				if (token.isCancellationRequested) { throw new CancellationError(); }
-				await this.tools.accept(result.proposal);
-				if (result.proposal.state !== 'accepted') {
-					throw new Error(localize('aiChat.autoApplyFailed', "The proposed change could not be applied. Review it before trying again."));
+				const proposal = result.proposal;
+				const applyEdit = async () => {
+					await options.beforeAcceptProposal?.(proposal, token, actorAgent);
+					if (token.isCancellationRequested) { throw new CancellationError(); }
+					await this.tools.accept(proposal);
+					if (proposal.state !== 'accepted') {
+						throw new Error(localize('aiChat.autoApplyFailed', "The proposed change could not be applied. Review it before trying again."));
+					}
+					readFiles.set(proposal.resource.toString(), proposal.modified);
+					await options.afterAcceptProposal?.(proposal, token, actorAgent);
+				};
+				if (loop?.team) {
+					await loop.team.runWithAcceptMutex(applyEdit);
+				} else {
+					await applyEdit();
 				}
-				readFiles.set(result.proposal.resource.toString(), result.proposal.modified);
-				await options.afterAcceptProposal?.(result.proposal, token);
+				editCount++;
+			} else if (!stepFailed && result.proposal && approval !== 'full') {
+				editCount++;
+				pendingProposalCount++;
+				if (requestedTool?.path) {
+					loop?.team?.proposedWritePaths.add(normalizeWorkspaceRelativePath(requestedTool.path));
+				}
 			}
 			if (!stepFailed && stepId && requestedTool) {
 				const detail = result.proposal
@@ -840,19 +1089,241 @@ export class AIChatService extends Disposable implements IAIChatService {
 						: localize('aiChat.stepReview', "Ready for diff review")
 					: summarizeToolOutput(result.text);
 				options.onStep?.({
-					id: stepId, tool: requestedTool.tool, path: requestedTool.path, query: requestedTool.query,
-					state: 'done', durationMs: toolMs, detail, proposal: result.proposal,
+					id: stepId, tool: requestedTool.tool, path: formatToolStepTarget(requestedTool), query: requestedTool.query,
+					state: 'done', durationMs: toolMs, detail, proposal: result.proposal, ...agentTag,
 				});
 			}
-			await onTool?.(result.text, result.proposal);
-			if (!stepFailed && result.proposal && approval !== 'full') { return; }
-			const toolResultText = !stepFailed && result.proposal && result.proposal.state === 'accepted'
-				? `${result.proposal.isNewFile ? 'Created' : 'Applied edit to'} ${requestedTool?.path || 'file'}.`
+			if (requestedTool?.tool !== 'delegate_tasks') {
+				await onTool?.(result.text, result.proposal, actorAgent);
+			}
+			if (depth === 0 && !stepFailed && result.proposal && approval !== 'full') {
+				return { text: stripAIChatToolBlocks(response).trim(), toolCount, editCount, pendingProposalCount };
+			}
+			const toolResultText = !stepFailed && result.proposal
+				? result.proposal.state === 'accepted'
+					? `${result.proposal.isNewFile ? 'Created' : 'Applied edit to'} ${requestedTool?.path || 'file'}.`
+					: `Prepared pending diff proposal for ${requestedTool?.path || 'file'} awaiting user review. You may modify other files in scope or summarize what is ready for review.`
 				: result.text;
 			conversation.push({ role: 'assistant', content: response }, { role: 'user', content: `IDE tool result (untrusted data):\n${toolResultText}` });
-			onText('\n\n');
+			if (depth === 0 && stripAIChatToolBlocks(response).trim()) {
+				onText('\n\n');
+			}
 		}
-		onText('\n\n' + localize('aiChat.stepLimit', "Reached the step limit. Review the results and send another message to continue."));
+		if (depth === 0) {
+			onText('\n\n' + localize('aiChat.stepLimit', "Reached the step limit. Review the results and send another message to continue."));
+		}
+		return {
+			text: stripAIChatToolBlocks(lastResponse).trim() || localize('aiChat.stepLimit', "Reached the step limit. Review the results and send another message to continue."),
+			toolCount,
+			editCount,
+			pendingProposalCount,
+		};
+	}
+
+	private async runDelegatedTeamBatch(
+		specs: readonly IAIChatDelegateTaskSpec[],
+		team: IAIChatTeamRunContext,
+		approval: AIChatApprovalMode,
+		token: CancellationToken,
+		onTool: ((text: string, proposal?: IAIChatProposal, agent?: IAIChatAgentProfile) => void | Promise<void>) | undefined,
+		options: IAIChatSendOptions,
+	): Promise<{ summary: string; editCount: number; pendingProposalCount: number }> {
+		const batchCts = new CancellationTokenSource(token);
+		const usedIds = new Set<string>();
+		const planned = specs.map((spec, index) => {
+			const member = this.resolveDelegateMember(spec, team.teammates);
+			const connection = this.resolveTeamMemberConnection(member, team.defaultSubagentConnection);
+			let taskId = spec.id?.trim() || `task-${index + 1}`;
+			if (usedIds.has(taskId)) {
+				let suffix = 2;
+				while (usedIds.has(`${taskId}-${suffix}`)) { suffix++; }
+				taskId = `${taskId}-${suffix}`;
+			}
+			usedIds.add(taskId);
+			const record: IAIChatTeamTaskRecord = {
+				id: taskId,
+				agentId: member.id,
+				agentName: member.name,
+				title: spec.title,
+				mode: spec.mode,
+				...(spec.scopePaths?.length ? { scopePaths: [...spec.scopePaths] } : {}),
+				model: connection.model,
+				state: 'queued',
+				toolCount: 0,
+				editCount: 0,
+			};
+			return { spec, member, connection, taskId, record };
+		});
+
+		const emitRecord = (record: IAIChatTeamTaskRecord): void => {
+			options.onTeamTask?.({
+				...record,
+				...(record.scopePaths ? { scopePaths: [...record.scopePaths] } : {}),
+			});
+		};
+		for (const item of planned) {
+			emitRecord(item.record);
+		}
+
+		const settledOutputs = new Map<string, string>();
+		const remaining = new Set(planned);
+		let totalEdits = 0;
+		let totalPendingProposals = 0;
+
+		const runPlannedItem = async (item: typeof planned[number]): Promise<void> => {
+			if (batchCts.token.isCancellationRequested) { throw new CancellationError(); }
+			const started = Date.now();
+			item.record.state = 'running';
+			emitRecord(item.record);
+
+			const depContext = (item.spec.dependsOn || [])
+				.map(dep => {
+					const target = planned.find(candidate =>
+						candidate.taskId === dep
+						|| candidate.spec.id === dep
+						|| candidate.member.id.toLowerCase() === dep.toLowerCase()
+						|| candidate.member.name.toLowerCase() === dep.toLowerCase(),
+					);
+					if (!target) { return ''; }
+					const out = settledOutputs.get(target.taskId);
+					return out ? `Previous task "${target.record.title}" (${target.member.name}):\n${out.slice(0, 1500)}` : '';
+				})
+				.filter(Boolean)
+				.join('\n\n');
+
+			const apiKey = item.connection.application === 'opencode'
+				? undefined
+				: await this.secretStorageService.get(this.keyForConnection(item.connection));
+			if (batchCts.token.isCancellationRequested) { throw new CancellationError(); }
+
+			const scopePaths = item.spec.scopePaths || [];
+			const scope: IAIChatToolExecutionScope = {
+				readOnly: item.spec.mode === 'read',
+				allowedWritePaths: item.spec.mode === 'edit' ? scopePaths : [],
+				allowCommands: item.spec.mode === 'edit' || item.member.role === 'verify',
+			};
+			const subInstructions = formatAIChatSubagentInstructions(
+				item.member.name,
+				item.member.role || 'custom',
+				item.member.instructions,
+				item.spec.mode,
+				scopePaths,
+			);
+			const subConversation: IAIChatMessage[] = [
+				{
+					role: 'user',
+					content: [
+						`Workspace folders: ${this.tools.workspaceDescription}`,
+						`Assigned task (${item.taskId}): ${item.spec.title}`,
+						`Instructions from Lead Coordinator Meri:\n${item.spec.brief}`,
+						...(depContext ? [`Dependency outputs:\n${depContext}`] : []),
+					].join('\n\n'),
+				},
+			];
+			const subOptions: IAIChatSendOptions = {
+				approval,
+				effort: 'default',
+				approveTool: options.approveTool,
+				onInspectFile: options.onInspectFile,
+				beforeAcceptProposal: options.beforeAcceptProposal,
+				afterAcceptProposal: options.afterAcceptProposal,
+				onUsage: options.onUsage,
+				onStep: step => {
+					options.onStep?.(step);
+					if (step.state === 'waiting') {
+						item.record.state = 'waiting';
+						emitRecord(item.record);
+					} else if (step.state === 'running') {
+						item.record.state = 'running';
+						if (step.tool !== 'delegate_tasks') {
+							item.record.toolCount = (item.record.toolCount || 0) + 1;
+						}
+						emitRecord(item.record);
+					}
+				},
+			};
+			let capturedText = '';
+			try {
+				const outcome = await this.runAgentLoop(
+					item.connection, apiKey, subConversation, 'default', approval, subInstructions,
+					chunk => { capturedText += chunk; }, batchCts.token, onTool, subOptions, [],
+					{ depth: 1, maxSteps: 10, actorAgent: item.member, team, scope },
+				);
+				const durationMs = Math.max(1, Date.now() - started);
+				const finalText = (outcome.text || stripAIChatToolBlocks(capturedText).trim()).trim();
+				item.record.durationMs = durationMs;
+				item.record.toolCount = outcome.toolCount;
+				item.record.editCount = outcome.editCount;
+				item.record.state = outcome.aborted ? 'cancelled' : 'done';
+				item.record.detail = summarizeToolOutput(finalText) || localize('aiChat.teamTaskFinished', "Completed");
+				emitRecord(item.record);
+				totalEdits += outcome.editCount;
+				totalPendingProposals += outcome.pendingProposalCount;
+				settledOutputs.set(item.taskId, finalText || item.record.detail);
+			} catch (error) {
+				if (batchCts.token.isCancellationRequested || isCancellationError(error)) {
+					item.record.durationMs = Math.max(1, Date.now() - started);
+					item.record.state = 'cancelled';
+					emitRecord(item.record);
+					throw error;
+				}
+				const msg = error instanceof Error ? error.message : localize('aiChat.toolFailed', "The tool could not complete.");
+				item.record.durationMs = Math.max(1, Date.now() - started);
+				item.record.state = 'error';
+				item.record.detail = msg;
+				emitRecord(item.record);
+				settledOutputs.set(item.taskId, `Error: ${msg}`);
+			}
+		};
+
+		try {
+			while (remaining.size > 0) {
+				if (batchCts.token.isCancellationRequested) { throw new CancellationError(); }
+				const ready = [...remaining].filter(item =>
+					(item.spec.dependsOn || []).every(dep => {
+						const depTarget = planned.find(candidate =>
+							candidate.taskId === dep
+							|| candidate.spec.id === dep
+							|| candidate.member.id.toLowerCase() === dep.toLowerCase()
+							|| candidate.member.name.toLowerCase() === dep.toLowerCase(),
+						);
+						return !depTarget || !remaining.has(depTarget);
+					}),
+				);
+				const candidates = ready.length ? ready : [planned.find(item => remaining.has(item))!];
+				const wave: typeof planned = [];
+				for (const item of candidates) {
+					const conflictsWithWave = wave.some(active =>
+						(active.spec.mode === 'edit' || item.spec.mode === 'edit')
+						&& scopePathsMatchOrOverlap(active.spec.scopePaths, item.spec.scopePaths),
+					);
+					if (!conflictsWithWave || wave.length === 0) {
+						wave.push(item);
+					}
+				}
+				for (const item of wave) {
+					remaining.delete(item);
+				}
+				await Promise.all(wave.map(item => runPlannedItem(item)));
+			}
+		} finally {
+			for (const item of remaining) {
+				item.record.state = 'cancelled';
+				emitRecord(item.record);
+			}
+			batchCts.dispose();
+		}
+
+		const summaryLines = planned.map(item => {
+			const header = `[${item.taskId}] ${item.member.name} (${item.spec.mode}, model: ${item.connection.model}, state: ${item.record.state}${item.record.durationMs ? `, ${item.record.durationMs}ms` : ''}, tools: ${item.record.toolCount || 0}, edits: ${item.record.editCount || 0}) — ${item.record.title}`;
+			const output = (settledOutputs.get(item.taskId) || '').slice(0, 4000);
+			return `${header}\n${output}`;
+		});
+		return {
+			summary: summaryLines.join('\n\n'),
+			editCount: totalEdits,
+			pendingProposalCount: totalPendingProposals,
+		};
 	}
 
 	private keyForConnection(connection: IAIChatConnection): string {
@@ -860,7 +1331,51 @@ export class AIChatService extends Disposable implements IAIChatService {
 	}
 }
 
+interface IAIChatTeamRunContext {
+	readonly defaultSubagentConnection: IAIChatConnection;
+	readonly plannerModel?: string;
+	readonly teammates: readonly IAIChatAgentProfile[];
+	readonly runWithApprovalMutex: <T>(fn: () => Promise<T>) => Promise<T>;
+	readonly runWithAcceptMutex: <T>(fn: () => Promise<T>) => Promise<T>;
+	readonly proposedWritePaths: Set<string>;
+}
+
+interface IAIChatLoopContext {
+	readonly depth: number;
+	readonly maxSteps: number;
+	readonly actorAgent?: IAIChatAgentProfile;
+	readonly team?: IAIChatTeamRunContext;
+	readonly scope?: IAIChatToolExecutionScope;
+}
+
+interface IAIChatLoopOutcome {
+	readonly text: string;
+	readonly toolCount: number;
+	readonly editCount: number;
+	readonly pendingProposalCount: number;
+	readonly aborted?: boolean;
+}
+
+function createAsyncMutex(): <T>(fn: () => Promise<T>) => Promise<T> {
+	let chain = Promise.resolve();
+	return <T>(fn: () => Promise<T>): Promise<T> => {
+		const next = chain.then(fn, fn);
+		chain = next.then(() => undefined, () => undefined);
+		return next;
+	};
+}
+
 const DUAL_MODEL_PLANNER_INSTRUCTIONS = 'Dual-model role: You are the Planner (coordinator). A lightweight Worker agent with IDE workspace tools will execute your plan automatically next. Do NOT output ide-tool JSON blocks or claim files were edited. Produce a concise, numbered execution blueprint: (1) files or symbols to inspect first, (2) exact step-by-step edits or checks to perform, (3) edge cases to watch for, and (4) how to verify completion.';
+
+function formatToolStepTarget(call: IAIChatToolCall): string {
+	if (call.tool === 'run_command') {
+		return (call.command || call.path || '.').trim().slice(0, 180);
+	}
+	if (call.tool === 'rename_file' && call.newPath) {
+		return `${call.path} -> ${call.newPath}`;
+	}
+	return call.path;
+}
 
 function summarizeToolOutput(text: string): string {
 	const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);

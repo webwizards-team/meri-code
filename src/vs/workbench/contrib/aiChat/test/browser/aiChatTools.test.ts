@@ -20,7 +20,7 @@ import { IWorkspaceContextService } from '../../../../../platform/workspace/comm
 import { IWorkspaceTrustManagementService } from '../../../../../platform/workspace/common/workspaceTrust.js';
 import { testWorkspace } from '../../../../../platform/workspace/test/common/testWorkspace.js';
 import { IEditorService } from '../../../../services/editor/common/editorService.js';
-import { AIChatTools, getAIChatToolCall } from '../../browser/aiChatTools.js';
+import { AIChatTools, getAIChatToolCall, isWorkspacePathInScope, normalizeWorkspaceRelativePath, scopePathsMatchOrOverlap } from '../../browser/aiChatTools.js';
 
 suite('AI Chat workspace tools', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -226,5 +226,113 @@ suite('AI Chat workspace tools', () => {
 		assert.strictEqual(shorthand?.tool, 'ask_question');
 		assert.strictEqual(shorthand?.question, 'Dark or light?');
 		assert.deepStrictEqual(shorthand?.options, ['Dark (Recommended)', 'Light']);
+	});
+
+	test('parses delegate_tasks and enforces readOnly and allowedWritePaths scope guards', async () => {
+		const delegated = getAIChatToolCall('```ide-tool\n' + JSON.stringify({
+			tool: 'delegate_tasks',
+			tasks: [
+				{ id: 't1', agentId: 'scout', title: 'Inspect auth', brief: 'Check login flow', mode: 'read', scopePaths: ['src/auth'] },
+				{ id: 't2', agentId: 'builder', title: 'Update auth', brief: 'Fix validation', mode: 'edit', scopePaths: ['src/auth/login.ts'], dependsOn: ['t1'] },
+			],
+		}) + '\n```');
+		assert.strictEqual(delegated?.tool, 'delegate_tasks');
+		assert.strictEqual(delegated?.tasks?.length, 2);
+		assert.deepStrictEqual(delegated?.tasks?.[1].dependsOn, ['t1']);
+
+		assert.strictEqual(normalizeWorkspaceRelativePath('./src\\auth/login.ts'), 'src/auth/login.ts');
+		assert.strictEqual(isWorkspacePathInScope('src/auth/login.ts', ['src/auth']), true);
+		assert.strictEqual(isWorkspacePathInScope('src/other/file.ts', ['src/auth']), false);
+		assert.strictEqual(scopePathsMatchOrOverlap(['src/a'], ['src/a/file.ts']), true);
+		assert.strictEqual(scopePathsMatchOrOverlap(['src/a'], ['src/b']), false);
+		assert.strictEqual(scopePathsMatchOrOverlap([], ['src/b']), true);
+
+		const { tools } = setupTools();
+		const readFiles = new Map<string, string>();
+		const readOnlyScope = { readOnly: true, allowedWritePaths: [] as string[] };
+		const readOk = await tools.execute(request('read_file', 'src/workspace.ts'), readFiles, CancellationToken.None, readOnlyScope);
+		assert.ok(readOk?.text.includes('const value = 1;'));
+		await assert.rejects(
+			tools.execute(request('write_file', 'src/new.ts', { content: 'export const x = 1;' }), readFiles, CancellationToken.None, readOnlyScope),
+			/read-only/i,
+		);
+
+		const scopedEdit = { readOnly: false, allowedWritePaths: ['src/workspace.ts'] };
+		const allowedWrite = await tools.execute(request('propose_edit', 'src/workspace.ts', { original: 'const value = 1;', modified: 'const value = 2;' }), readFiles, CancellationToken.None, scopedEdit);
+		assert.strictEqual(allowedWrite?.proposal?.state, 'pending');
+		await assert.rejects(
+			tools.execute(request('write_file', 'src/forbidden.ts', { content: 'export const no = true;' }), readFiles, CancellationToken.None, scopedEdit),
+			/Assigned scope restricts edits to/i,
+		);
+	});
+
+	test('supports delete_file and rename_file inside workspace while enforcing directories and scopes', async () => {
+		const { tools, instantiation } = setupTools();
+		const deleted: string[] = [];
+		const moved: { from: string; to: string }[] = [];
+		const foldersCreated: string[] = [];
+		instantiation.stub(IFileService, {}, 'stat', async (resource: URI) => ({
+			size: 20,
+			isDirectory: resource.path.endsWith('/src'),
+		}));
+		instantiation.stub(IFileService, {}, 'del', async (resource: URI) => {
+			deleted.push(resource.path);
+		});
+		instantiation.stub(IFileService, {}, 'createFolder', async (resource: URI) => {
+			foldersCreated.push(resource.path);
+			return {} as never;
+		});
+		instantiation.stub(IFileService, {}, 'move', async (from: URI, to: URI) => {
+			moved.push({ from: from.path, to: to.path });
+			return {} as never;
+		});
+
+		await assert.rejects(
+			tools.execute(request('delete_file', 'src'), new Map(), CancellationToken.None),
+			/only removes files/i,
+		);
+		await assert.rejects(
+			tools.execute(request('delete_file', 'src/secret.ts'), new Map(), CancellationToken.None, { readOnly: true }),
+			/read-only/i,
+		);
+		const delRes = await tools.execute(request('delete_file', 'src/old.ts'), new Map(), CancellationToken.None, { readOnly: false, allowedWritePaths: ['src/'] });
+		assert.ok(delRes?.text.includes('Deleted src/old.ts'));
+		assert.deepStrictEqual(deleted, ['/workspace/src/old.ts']);
+
+		await assert.rejects(
+			tools.execute(request('rename_file', 'src/a.ts', { newPath: 'other/b.ts' }), new Map(), CancellationToken.None, { readOnly: false, allowedWritePaths: ['src/'] }),
+			/Assigned scope restricts edits to/i,
+		);
+		const renRes = await tools.execute(request('rename_file', 'src/a.ts', { newPath: 'src/nested/b.ts' }), new Map(), CancellationToken.None, { readOnly: false, allowedWritePaths: ['src/'] });
+		assert.ok(renRes?.text.includes('Renamed src/a.ts to src/nested/b.ts'));
+		assert.deepStrictEqual(foldersCreated, ['/workspace/src/nested']);
+		assert.deepStrictEqual(moved, [{ from: '/workspace/src/a.ts', to: '/workspace/src/nested/b.ts' }]);
+	});
+
+	test('runs workspace commands through injected runner and enforces Scout vs Verifier scopes', async () => {
+		const { tools, instantiation } = setupTools();
+		instantiation.stub(IFileService, {}, 'stat', async () => ({ isDirectory: true, size: 0 }));
+		const calls: { command: string; cwd: string; timeoutMs?: number }[] = [];
+		tools.setCommandRunner(async req => {
+			calls.push(req);
+			return { exitCode: 0, output: 'All tests passed', timedOut: false };
+		});
+
+		const call = getAIChatToolCall('```ide-tool\n{"tool":"run_command","command":"npm test","cwd":"src","timeoutMs":5000}\n```');
+		assert.strictEqual(call?.tool, 'run_command');
+		assert.strictEqual(call?.command, 'npm test');
+		assert.strictEqual(call?.path, 'src');
+
+		await assert.rejects(
+			tools.execute('```ide-tool\n{"tool":"run_command","command":"npm test"}\n```', new Map(), CancellationToken.None, { readOnly: true, allowCommands: false }),
+			/not allowed to run workspace commands/i,
+		);
+
+		const verified = await tools.execute('```ide-tool\n{"tool":"run_command","command":"npm test","cwd":"src","timeoutMs":5000}\n```', new Map(), CancellationToken.None, { readOnly: true, allowCommands: true });
+		assert.ok(verified?.text.includes('Exit code: 0'));
+		assert.ok(verified?.text.includes('All tests passed'));
+		assert.strictEqual(calls.length, 1);
+		assert.strictEqual(calls[0].command, 'npm test');
+		assert.ok(calls[0].cwd.replace(/\\/g, '/').endsWith('/workspace/src'));
 	});
 });

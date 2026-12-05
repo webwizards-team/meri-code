@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { IAIChatMessage, IAIChatUsage } from './aiChatProtocol.js';
+import { IAIChatImagePart, IAIChatMessage, IAIChatUsage } from './aiChatProtocol.js';
 
 export type AIChatMode = 'chat' | 'plan' | 'agent';
 export type AIChatApprovalMode = 'ask' | 'approve' | 'full';
@@ -11,7 +11,7 @@ export type AIChatApprovalMode = 'ask' | 'approve' | 'full';
 export type AIChatEffort = string;
 export type AIChatStepState = 'waiting' | 'running' | 'done' | 'error' | 'denied';
 export type AIChatTaskStatus = 'pending' | 'in_progress' | 'done' | 'failed' | 'skipped';
-export type AIChatAttachmentKind = 'file' | 'folder' | 'element' | 'selection';
+export type AIChatAttachmentKind = 'file' | 'folder' | 'element' | 'selection' | 'image';
 export type AIChatQuestionPromptStatus = 'pending' | 'answered' | 'skipped' | 'cancelled';
 
 export interface IAIChatQuestionOption {
@@ -55,6 +55,8 @@ export interface IAIChatAttachment {
 	readonly detail?: string;
 	readonly sourcePath?: string;
 	readonly elementId?: string;
+	readonly mimeType?: string;
+	readonly dataUrl?: string;
 }
 
 export interface IAIChatTurnStep {
@@ -62,10 +64,29 @@ export interface IAIChatTurnStep {
 	readonly tool: string;
 	readonly path: string;
 	readonly query?: string;
+	agentId?: string;
+	agentName?: string;
 	state: AIChatStepState;
 	durationMs?: number;
 	detail?: string;
 	proposalState?: 'pending' | 'accepted' | 'rejected';
+}
+
+export type AIChatTeamTaskState = 'queued' | 'running' | 'waiting' | 'done' | 'error' | 'cancelled';
+
+export interface IAIChatTeamTaskRecord {
+	readonly id: string;
+	readonly agentId: string;
+	readonly agentName: string;
+	readonly title: string;
+	readonly mode: 'read' | 'edit';
+	readonly scopePaths?: readonly string[];
+	readonly model?: string;
+	state: AIChatTeamTaskState;
+	durationMs?: number;
+	detail?: string;
+	toolCount?: number;
+	editCount?: number;
 }
 
 export interface IAIChatTurn extends IAIChatMessage {
@@ -73,8 +94,10 @@ export interface IAIChatTurn extends IAIChatMessage {
 	readonly model?: string;
 	readonly plannerModel?: string;
 	readonly workerModel?: string;
+	readonly teamEnabled?: boolean;
 	readonly plan?: string;
 	readonly checklist?: readonly IAIChatTaskItem[];
+	readonly teamTasks?: readonly IAIChatTeamTaskRecord[];
 	readonly questions?: readonly IAIChatQuestionPrompt[];
 	readonly mode?: AIChatMode;
 	readonly agentId?: string;
@@ -139,14 +162,17 @@ export function restoreAIChatSessions(raw: string | undefined): IAIChatSession[]
 				model: typeof message.model === 'string' ? message.model : undefined,
 				plannerModel: typeof message.plannerModel === 'string' ? message.plannerModel.slice(0, 200) : undefined,
 				workerModel: typeof message.workerModel === 'string' ? message.workerModel.slice(0, 200) : undefined,
+				teamEnabled: message.teamEnabled === true ? true : undefined,
 				plan: typeof message.plan === 'string' ? message.plan.slice(0, 20_000) : undefined,
 				checklist: validChecklist(message.checklist),
+				teamTasks: validTeamTasks(message.teamTasks),
 				questions: validQuestionPrompts(message.questions),
 				mode: message.mode === 'agent' || message.mode === 'plan' ? message.mode : 'chat',
 				agentId: typeof message.agentId === 'string' && /^[\w-]{1,64}$/.test(message.agentId) ? message.agentId : undefined,
 				timestamp: typeof message.timestamp === 'number' && Number.isFinite(message.timestamp) ? message.timestamp : undefined,
 				incomplete: message.incomplete === true,
 				attachments: validAttachments(message.attachments),
+				images: validMessageImages(message.images),
 				thinking: typeof message.thinking === 'string' ? message.thinking.slice(0, 50_000) : undefined,
 				thinkingMs: typeof message.thinkingMs === 'number' && Number.isFinite(message.thinkingMs) && message.thinkingMs >= 0 ? message.thinkingMs : undefined,
 				durationMs: typeof message.durationMs === 'number' && Number.isFinite(message.durationMs) && message.durationMs >= 0 ? message.durationMs : undefined,
@@ -161,17 +187,41 @@ export function restoreAIChatSessions(raw: string | undefined): IAIChatSession[]
 
 function validSteps(value: readonly IAIChatTurnStep[] | undefined): IAIChatTurnStep[] | undefined {
 	if (!Array.isArray(value) || !value.length) { return undefined; }
-	const steps = value.filter(step => step && typeof step.id === 'string' && typeof step.tool === 'string' && typeof step.path === 'string').slice(-32).map(step => ({
+	const steps = value.filter(step => step && typeof step.id === 'string' && typeof step.tool === 'string' && typeof step.path === 'string').slice(-48).map(step => ({
 		id: step.id.slice(0, 64),
 		tool: step.tool.slice(0, 40),
 		path: step.path.slice(0, 400),
 		query: typeof step.query === 'string' ? step.query.slice(0, 200) : undefined,
+		...(typeof step.agentId === 'string' && step.agentId.trim() ? { agentId: step.agentId.trim().slice(0, 64) } : {}),
+		...(typeof step.agentName === 'string' && step.agentName.trim() ? { agentName: step.agentName.trim().slice(0, 40) } : {}),
 		state: (step.state === 'done' || step.state === 'error' || step.state === 'denied' ? step.state : 'done') as AIChatStepState,
 		durationMs: typeof step.durationMs === 'number' && Number.isFinite(step.durationMs) && step.durationMs >= 0 ? step.durationMs : undefined,
 		detail: typeof step.detail === 'string' ? step.detail.slice(0, 400) : undefined,
 		proposalState: step.proposalState === 'pending' || step.proposalState === 'accepted' || step.proposalState === 'rejected' ? step.proposalState : undefined,
 	}));
 	return steps.length ? steps : undefined;
+}
+
+function validTeamTasks(value: readonly IAIChatTeamTaskRecord[] | undefined): IAIChatTeamTaskRecord[] | undefined {
+	if (!Array.isArray(value) || !value.length) { return undefined; }
+	const items = value
+		.filter(task => task && typeof task.id === 'string' && typeof task.agentId === 'string' && typeof task.title === 'string' && task.title.trim())
+		.slice(-16)
+		.map(task => ({
+			id: task.id.slice(0, 64),
+			agentId: task.agentId.slice(0, 64),
+			agentName: typeof task.agentName === 'string' && task.agentName.trim() ? task.agentName.trim().slice(0, 40) : task.agentId.slice(0, 40),
+			title: task.title.trim().slice(0, 200),
+			mode: (task.mode === 'edit' ? 'edit' : 'read') as 'read' | 'edit',
+			...(Array.isArray(task.scopePaths) ? { scopePaths: task.scopePaths.filter((p: unknown): p is string => typeof p === 'string' && p.trim().length > 0).slice(0, 8).map((p: string) => p.trim().slice(0, 200)) } : {}),
+			...(typeof task.model === 'string' && task.model.trim() ? { model: task.model.trim().slice(0, 120) } : {}),
+			state: (task.state === 'done' || task.state === 'error' || task.state === 'cancelled' ? task.state : 'cancelled') as AIChatTeamTaskState,
+			...(typeof task.durationMs === 'number' && Number.isFinite(task.durationMs) && task.durationMs >= 0 ? { durationMs: task.durationMs } : {}),
+			...(typeof task.detail === 'string' ? { detail: task.detail.slice(0, 300) } : {}),
+			...(typeof task.toolCount === 'number' && Number.isFinite(task.toolCount) && task.toolCount >= 0 ? { toolCount: task.toolCount } : {}),
+			...(typeof task.editCount === 'number' && Number.isFinite(task.editCount) && task.editCount >= 0 ? { editCount: task.editCount } : {}),
+		}));
+	return items.length ? items : undefined;
 }
 
 function validUsage(value: IAIChatUsage | undefined): IAIChatUsage | undefined {
@@ -187,15 +237,34 @@ function validUsage(value: IAIChatUsage | undefined): IAIChatUsage | undefined {
 	return { ...(input !== undefined ? { input } : {}), ...(output !== undefined ? { output } : {}), ...(reasoning !== undefined ? { reasoning } : {}), ...(cacheRead !== undefined ? { cacheRead } : {}), ...(cacheWrite !== undefined ? { cacheWrite } : {}), ...(total !== undefined ? { total } : {}), ...(cost !== undefined ? { cost } : {}) };
 }
 
+const IMAGE_MIME_RE = /^image\/(png|jpeg|jpg|webp|gif)$/i;
+const IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+const IMAGE_BASE64_RE = /^[A-Za-z0-9+/=]+$/;
+
+function validMessageImages(value: readonly IAIChatImagePart[] | undefined): IAIChatImagePart[] | undefined {
+	if (!Array.isArray(value) || !value.length) { return undefined; }
+	const images = value
+		.filter(img => img && typeof img.mimeType === 'string' && IMAGE_MIME_RE.test(img.mimeType) && typeof img.base64 === 'string' && img.base64.length > 0 && img.base64.length <= 550_000 && IMAGE_BASE64_RE.test(img.base64))
+		.slice(0, 4)
+		.map(img => ({
+			mimeType: img.mimeType.toLowerCase() === 'image/jpg' ? 'image/jpeg' : img.mimeType.toLowerCase(),
+			base64: img.base64,
+			...(typeof img.name === 'string' && img.name.trim() ? { name: img.name.trim().slice(0, 120) } : {}),
+		}));
+	return images.length ? images : undefined;
+}
+
 function validAttachments(value: readonly IAIChatAttachment[] | undefined): IAIChatAttachment[] {
 	return Array.isArray(value) ? value.filter(item => item && typeof item.uri === 'string' && typeof item.label === 'string' && typeof item.content === 'string').slice(0, 8).map(item => ({
 		uri: item.uri,
 		label: item.label.slice(0, 200),
 		content: item.content.slice(0, 20_000),
-		...(item.kind === 'file' || item.kind === 'folder' || item.kind === 'element' || item.kind === 'selection' ? { kind: item.kind } : {}),
+		...(item.kind === 'file' || item.kind === 'folder' || item.kind === 'element' || item.kind === 'selection' || item.kind === 'image' ? { kind: item.kind } : {}),
 		...(typeof item.detail === 'string' ? { detail: item.detail.slice(0, 300) } : {}),
 		...(typeof item.sourcePath === 'string' ? { sourcePath: item.sourcePath.slice(0, 400) } : {}),
 		...(typeof item.elementId === 'string' ? { elementId: item.elementId.slice(0, 80) } : {}),
+		...(typeof item.mimeType === 'string' && IMAGE_MIME_RE.test(item.mimeType) ? { mimeType: item.mimeType.toLowerCase() === 'image/jpg' ? 'image/jpeg' : item.mimeType.toLowerCase() } : {}),
+		...(typeof item.dataUrl === 'string' && item.dataUrl.length <= 600_000 && IMAGE_DATA_URL_RE.test(item.dataUrl) ? { dataUrl: item.dataUrl } : {}),
 	})) : [];
 }
 

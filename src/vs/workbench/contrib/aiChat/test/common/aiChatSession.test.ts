@@ -74,7 +74,8 @@ suite('AI Chat sessions', () => {
 
 	test('restores built-in Meri defaults and validates custom agent profiles', () => {
 		const fallback = restoreAIChatAgents('{bad-json');
-		assert.deepStrictEqual(fallback, [DEFAULT_AI_CHAT_AGENT]);
+		assert.deepStrictEqual(fallback.map(agent => agent.id), ['meri', 'scout', 'builder', 'verifier']);
+		assert.deepStrictEqual(fallback[0], DEFAULT_AI_CHAT_AGENT);
 
 		const agents = restoreAIChatAgents(JSON.stringify([
 			{ id: 'meri', name: 'Meri', shape: 'curly16', color: 'cyan', glasses: 'round', finish: 'matte', instructions: 'Base prompt' },
@@ -82,15 +83,16 @@ suite('AI Chat sessions', () => {
 			{ id: 'bad agent!', name: 'Should drop' },
 			{ id: 'custom-2', name: '', shape: 'unknown-shape', color: 'unknown-color', glasses: 'invalid', finish: 'invalid' },
 		]));
-		assert.strictEqual(agents.length, 3);
+		assert.strictEqual(agents.length, 6);
 		assert.deepStrictEqual(agents[0], {
-			id: 'meri', name: 'Meri', shape: 'curly16', color: 'cyan', glasses: 'round', finish: 'matte', instructions: 'Base prompt', builtIn: true,
+			id: 'meri', name: 'Meri', shape: 'curly16', color: 'cyan', glasses: 'round', finish: 'matte', instructions: 'Base prompt', builtIn: true, role: 'lead', teamMember: false,
 		});
-		assert.deepStrictEqual(agents[1], {
-			id: 'custom-1', name: 'Coder', shape: 'curly14', color: 'blue', glasses: 'pantos', finish: 'glossy', instructions: 'Write clean code',
+		assert.deepStrictEqual(agents.slice(1, 4).map(agent => agent.id), ['scout', 'builder', 'verifier']);
+		assert.deepStrictEqual(agents[4], {
+			id: 'custom-1', name: 'Coder', shape: 'curly14', color: 'blue', glasses: 'pantos', finish: 'glossy', instructions: 'Write clean code', role: 'custom', teamMember: true,
 		});
-		assert.deepStrictEqual(agents[2], {
-			id: 'custom-2', name: 'Agent', shape: 'circle', color: 'cyan', glasses: 'none', finish: 'glossy', instructions: '',
+		assert.deepStrictEqual(agents[5], {
+			id: 'custom-2', name: 'Agent', shape: 'circle', color: 'cyan', glasses: 'none', finish: 'glossy', instructions: '', role: 'custom', teamMember: true,
 		});
 	});
 
@@ -293,7 +295,64 @@ suite('AI Chat sessions', () => {
 			}],
 		}]));
 		assert.strictEqual(restored.messages[0].questions?.length, 2);
-		assert.strictEqual(restored.messages[0].questions?.[0].status, 'answered');
+		assert.deepStrictEqual(restored.messages[0].questions?.[0].status, 'answered');
 		assert.strictEqual(restored.messages[0].questions?.[1].status, 'cancelled');
+	});
+
+	test('restores built-in squad, per-agent model refs, and team turn records cleanly', () => {
+		const fallbackAgents = restoreAIChatAgents('{bad-json');
+		assert.deepStrictEqual(fallbackAgents.map(agent => agent.id), ['meri', 'scout', 'builder', 'verifier']);
+
+		const restoredAgents = restoreAIChatAgents(JSON.stringify([
+			{ id: 'scout', name: 'Scout', shape: 'circle', color: 'cyan', glasses: 'round', finish: 'glossy', instructions: 'Custom scout', teamMember: true, connection: { endpoint: 'http://127.0.0.1:11434', model: 'qwen2.5-coder' } },
+			{ id: 'reviewer', name: 'Security', shape: 'diamond', color: 'green', glasses: 'none', finish: 'matte', instructions: 'Check auth', teamMember: false, connection: { endpoint: '', model: 'broken' } },
+		]));
+		assert.strictEqual(restoredAgents.length, 5);
+		const scout = restoredAgents.find(a => a.id === 'scout');
+		const security = restoredAgents.find(a => a.id === 'reviewer');
+		assert.deepStrictEqual(scout?.connection, { endpoint: 'http://127.0.0.1:11434', model: 'qwen2.5-coder' });
+		assert.strictEqual(security?.teamMember, false);
+		assert.strictEqual(security?.connection, undefined);
+
+		const [teamSession] = restoreAIChatSessions(JSON.stringify([{
+			id: 'team-session', title: 'Team Run', updated: 88, mode: 'agent',
+			messages: [{
+				role: 'assistant', content: 'All done.', mode: 'agent', teamEnabled: true,
+				steps: [{ id: 'st-1', tool: 'read_file', path: 'src/a.ts', state: 'done', agentId: 'scout', agentName: 'Scout' }],
+				teamTasks: [
+					{ id: 't1', agentId: 'scout', agentName: 'Scout', title: 'Inspect', mode: 'read', scopePaths: ['src/a.ts'], model: 'fast', state: 'done', durationMs: 120 },
+					{ id: 't2', agentId: 'builder', agentName: 'Builder', title: 'Edit', mode: 'edit', state: 'running' },
+				],
+			}],
+		}]));
+		assert.strictEqual(teamSession.messages[0].teamEnabled, true);
+		assert.strictEqual(teamSession.messages[0].steps?.[0].agentId, 'scout');
+		assert.strictEqual(teamSession.messages[0].teamTasks?.[0].state, 'done');
+		assert.deepStrictEqual(teamSession.messages[0].teamTasks?.[0].scopePaths, ['src/a.ts']);
+		assert.strictEqual(teamSession.messages[0].teamTasks?.[1].state, 'cancelled');
+	});
+
+	test('preserves bounded image attachments and message images while dropping invalid image payloads', () => {
+		const validUrl = 'data:image/png;base64,iVBORw0KGgo=';
+		const [session] = restoreAIChatSessions(JSON.stringify([{
+			id: 'img-session', title: 'Vision', updated: 99, mode: 'chat',
+			attachments: [
+				{ uri: 'attachment://image/1', kind: 'image', label: 'snap.png', detail: '120x80', mimeType: 'image/jpg', dataUrl: 'data:image/jpeg;base64,/9j/4AAQ', content: '[Attached image]' },
+				{ uri: 'attachment://image/bad', kind: 'image', label: 'bad.svg', mimeType: 'image/svg+xml', dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=', content: '[Invalid]' },
+			],
+			messages: [{
+				role: 'user', content: 'Fix padding', mode: 'chat',
+				attachments: [{ uri: 'attachment://image/2', kind: 'image', label: 'shot.png', mimeType: 'image/png', dataUrl: validUrl, content: '[Attached image]' }],
+				images: [
+					{ mimeType: 'image/jpg', base64: 'AQID', name: 'shot.jpg' },
+					{ mimeType: 'image/svg+xml', base64: 'bad!', name: 'bad' },
+				],
+			}],
+		}]));
+		assert.strictEqual(session.attachments[0].mimeType, 'image/jpeg');
+		assert.strictEqual(session.attachments[1].mimeType, undefined);
+		assert.strictEqual(session.attachments[1].dataUrl, undefined);
+		assert.strictEqual(session.messages[0].attachments?.[0].dataUrl, validUrl);
+		assert.deepStrictEqual(session.messages[0].images, [{ mimeType: 'image/jpeg', base64: 'AQID', name: 'shot.jpg' }]);
 	});
 });

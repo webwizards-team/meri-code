@@ -19,6 +19,24 @@ export type AIChatMascotColor = 'purple' | 'cyan' | 'blue' | 'green' | 'orange' 
 export type AIChatMascotGlasses = 'none' | 'round' | 'pantos';
 export type AIChatMascotFinish = 'matte' | 'glossy';
 export type AIChatMascotState = 'idle' | 'thinking' | 'working' | 'celebrate';
+export type AIChatAgentRole = 'lead' | 'research' | 'build' | 'verify' | 'custom';
+
+export interface IAIChatAgentModelRef {
+	readonly endpoint: string;
+	readonly model: string;
+	readonly label?: string;
+	readonly application?: 'opencode' | 'ollama' | 'lmstudio';
+	readonly providerID?: string;
+	readonly apiFormat?: 'auto' | 'openai' | 'responses' | 'anthropic' | 'gemini' | 'ollama' | 'azure';
+	readonly authentication?: 'auto' | 'bearer' | 'api-key' | 'x-api-key' | 'x-goog-api-key' | 'none';
+	readonly stream?: boolean;
+	readonly apiVersion?: string;
+	readonly maxTokens?: number;
+	readonly transport?: 'auto' | 'direct' | 'proxy';
+	readonly proxyUrl?: string;
+	readonly reasoningLevels?: readonly string[];
+	readonly contextLimit?: number;
+}
 
 export interface IAIChatMascotPaletteEntry {
 	readonly id: AIChatMascotColor;
@@ -46,6 +64,9 @@ export interface IAIChatAgentProfile {
 	finish: AIChatMascotFinish;
 	instructions: string;
 	readonly builtIn?: boolean;
+	role?: AIChatAgentRole;
+	teamMember?: boolean;
+	connection?: IAIChatAgentModelRef;
 }
 
 export const MAX_AI_CHAT_AGENTS = 24;
@@ -72,7 +93,64 @@ export const DEFAULT_AI_CHAT_AGENT: IAIChatAgentProfile = {
 	finish: 'matte',
 	instructions: '',
 	builtIn: true,
+	role: 'lead',
+	teamMember: false,
 };
+
+export const BUILT_IN_AI_CHAT_SUBAGENTS: readonly IAIChatAgentProfile[] = [
+	{
+		id: 'scout',
+		name: 'Scout',
+		shape: 'circle',
+		color: 'cyan',
+		glasses: 'pantos',
+		finish: 'matte',
+		instructions: 'Workspace explorer and researcher. Use read-only tools (list_files, search_text, read_file, diagnostics) to map relevant files, symbols, and constraints without modifying code. Return concise, exact findings.',
+		builtIn: true,
+		role: 'research',
+		teamMember: true,
+	},
+	{
+		id: 'builder',
+		name: 'Builder',
+		shape: 'squircle',
+		color: 'blue',
+		glasses: 'none',
+		finish: 'matte',
+		instructions: 'Focused implementation engineer. Read existing non-empty files first, edit strictly within your assigned scopePaths using propose_edit or write_file, keep code modular, and summarize modified files and verification notes.',
+		builtIn: true,
+		role: 'build',
+		teamMember: true,
+	},
+	{
+		id: 'verifier',
+		name: 'Verifier',
+		shape: 'hexagon',
+		color: 'green',
+		glasses: 'round',
+		finish: 'matte',
+		instructions: 'Quality and verification reviewer. Inspect modified files and diagnostics for type issues, logic bugs, edge cases, and visual regressions. Report concrete findings or targeted scoped fixes.',
+		builtIn: true,
+		role: 'verify',
+		teamMember: true,
+	},
+];
+
+export const BUILT_IN_AI_CHAT_AGENTS: readonly IAIChatAgentProfile[] = [
+	DEFAULT_AI_CHAT_AGENT,
+	...BUILT_IN_AI_CHAT_SUBAGENTS,
+];
+
+const BUILT_IN_AGENT_BY_ID = new Map<string, IAIChatAgentProfile>(BUILT_IN_AI_CHAT_AGENTS.map(agent => [agent.id, agent]));
+
+export function getBuiltInAIChatAgent(id: string): IAIChatAgentProfile | undefined {
+	const preset = BUILT_IN_AGENT_BY_ID.get(id);
+	return preset ? { ...preset, ...(preset.connection ? { connection: { ...preset.connection } } : {}) } : undefined;
+}
+
+export function isBuiltInAIChatAgent(id: string): boolean {
+	return BUILT_IN_AGENT_BY_ID.has(id);
+}
 
 function buildCurlyPath(cx: number, cy: number, baseR: number, lobes: number, amp: number, twist = 0): string {
 	let d = '';
@@ -237,15 +315,40 @@ export function getAIChatMascotColor(color: AIChatMascotColor): IAIChatMascotPal
 	return AI_CHAT_MASCOT_PALETTE.find(item => item.id === color) || AI_CHAT_MASCOT_PALETTE[0];
 }
 
-/** Restores custom agent profiles from IDE storage, ensuring built-in Meri is always present. */
+export function validAIChatAgentModelRef(value: unknown): IAIChatAgentModelRef | undefined {
+	if (!value || typeof value !== 'object') { return undefined; }
+	const raw = value as Partial<IAIChatAgentModelRef>;
+	const model = typeof raw.model === 'string' ? raw.model.trim().slice(0, 160) : '';
+	const endpoint = typeof raw.endpoint === 'string' ? raw.endpoint.trim().slice(0, 400) : '';
+	if (!model || !endpoint) { return undefined; }
+	const app = raw.application === 'opencode' || raw.application === 'ollama' || raw.application === 'lmstudio' ? raw.application : undefined;
+	return {
+		endpoint,
+		model,
+		...(typeof raw.label === 'string' && raw.label.trim() ? { label: raw.label.trim().slice(0, 160) } : {}),
+		...(app ? { application: app } : {}),
+		...(typeof raw.providerID === 'string' && raw.providerID.trim() ? { providerID: raw.providerID.trim().slice(0, 120) } : {}),
+		...(raw.apiFormat === 'auto' || raw.apiFormat === 'openai' || raw.apiFormat === 'responses' || raw.apiFormat === 'anthropic' || raw.apiFormat === 'gemini' || raw.apiFormat === 'ollama' || raw.apiFormat === 'azure' ? { apiFormat: raw.apiFormat } : {}),
+		...(raw.authentication === 'auto' || raw.authentication === 'bearer' || raw.authentication === 'api-key' || raw.authentication === 'x-api-key' || raw.authentication === 'x-goog-api-key' || raw.authentication === 'none' ? { authentication: raw.authentication } : {}),
+		...(typeof raw.stream === 'boolean' ? { stream: raw.stream } : {}),
+		...(typeof raw.apiVersion === 'string' && raw.apiVersion.trim() ? { apiVersion: raw.apiVersion.trim().slice(0, 80) } : {}),
+		...(typeof raw.maxTokens === 'number' && Number.isInteger(raw.maxTokens) && raw.maxTokens > 0 ? { maxTokens: raw.maxTokens } : {}),
+		...(raw.transport === 'auto' || raw.transport === 'direct' || raw.transport === 'proxy' ? { transport: raw.transport } : {}),
+		...(typeof raw.proxyUrl === 'string' && raw.proxyUrl.trim() ? { proxyUrl: raw.proxyUrl.trim().slice(0, 400) } : {}),
+		...(Array.isArray(raw.reasoningLevels) ? { reasoningLevels: raw.reasoningLevels.filter((v): v is string => typeof v === 'string' && /^[\w.-]{1,80}$/.test(v)).slice(0, 16) } : {}),
+		...(typeof raw.contextLimit === 'number' && Number.isInteger(raw.contextLimit) && raw.contextLimit > 0 ? { contextLimit: raw.contextLimit } : {}),
+	};
+}
+
+/** Restores custom agent profiles from IDE storage, ensuring built-in Meri and her default squad are always present. */
 export function restoreAIChatAgents(raw: string | undefined): IAIChatAgentProfile[] {
-	const result: IAIChatAgentProfile[] = [{ ...DEFAULT_AI_CHAT_AGENT }];
+	const result: IAIChatAgentProfile[] = BUILT_IN_AI_CHAT_AGENTS.map(agent => ({ ...agent }));
 	try {
 		const parsed: unknown = JSON.parse(raw || '[]');
 		if (!Array.isArray(parsed)) {
 			return result;
 		}
-		const seen = new Set<string>([DEFAULT_AI_CHAT_AGENT_ID]);
+		const seenCustom = new Set<string>(BUILT_IN_AGENT_BY_ID.keys());
 		for (const item of parsed) {
 			if (!item || typeof item !== 'object') {
 				continue;
@@ -254,23 +357,30 @@ export function restoreAIChatAgents(raw: string | undefined): IAIChatAgentProfil
 			if (typeof record.id !== 'string' || !/^[\w-]{1,64}$/.test(record.id)) {
 				continue;
 			}
-			if (record.id === DEFAULT_AI_CHAT_AGENT_ID) {
-				result[0] = {
-					id: DEFAULT_AI_CHAT_AGENT_ID,
-					name: typeof record.name === 'string' && record.name.trim() ? record.name.trim().slice(0, 32) : DEFAULT_AI_CHAT_AGENT.name,
-					shape: validAIChatMascotShape(record.shape, DEFAULT_AI_CHAT_AGENT.shape),
-					color: validAIChatMascotColor(record.color, DEFAULT_AI_CHAT_AGENT.color),
-					glasses: validAIChatMascotGlasses(record.glasses, DEFAULT_AI_CHAT_AGENT.glasses),
-					finish: validAIChatMascotFinish(record.finish, DEFAULT_AI_CHAT_AGENT.finish),
-					instructions: typeof record.instructions === 'string' ? record.instructions.slice(0, MAX_AI_CHAT_AGENT_INSTRUCTIONS) : '',
+			const builtInIndex = BUILT_IN_AI_CHAT_AGENTS.findIndex(agent => agent.id === record.id);
+			if (builtInIndex >= 0) {
+				const base = BUILT_IN_AI_CHAT_AGENTS[builtInIndex];
+				const connection = validAIChatAgentModelRef(record.connection);
+				result[builtInIndex] = {
+					id: base.id,
+					name: typeof record.name === 'string' && record.name.trim() ? record.name.trim().slice(0, 32) : base.name,
+					shape: validAIChatMascotShape(record.shape, base.shape),
+					color: validAIChatMascotColor(record.color, base.color),
+					glasses: validAIChatMascotGlasses(record.glasses, base.glasses),
+					finish: validAIChatMascotFinish(record.finish, base.finish),
+					instructions: typeof record.instructions === 'string' ? record.instructions.slice(0, MAX_AI_CHAT_AGENT_INSTRUCTIONS) : base.instructions,
 					builtIn: true,
+					role: base.role,
+					teamMember: base.id === DEFAULT_AI_CHAT_AGENT_ID ? false : (typeof record.teamMember === 'boolean' ? record.teamMember : base.teamMember),
+					...(connection ? { connection } : {}),
 				};
 				continue;
 			}
-			if (seen.has(record.id) || result.length >= MAX_AI_CHAT_AGENTS) {
+			if (seenCustom.has(record.id) || result.length >= MAX_AI_CHAT_AGENTS) {
 				continue;
 			}
-			seen.add(record.id);
+			seenCustom.add(record.id);
+			const connection = validAIChatAgentModelRef(record.connection);
 			result.push({
 				id: record.id,
 				name: typeof record.name === 'string' && record.name.trim() ? record.name.trim().slice(0, 32) : 'Agent',
@@ -279,10 +389,13 @@ export function restoreAIChatAgents(raw: string | undefined): IAIChatAgentProfil
 				glasses: validAIChatMascotGlasses(record.glasses, 'none'),
 				finish: validAIChatMascotFinish(record.finish, 'glossy'),
 				instructions: typeof record.instructions === 'string' ? record.instructions.slice(0, MAX_AI_CHAT_AGENT_INSTRUCTIONS) : '',
+				role: 'custom',
+				teamMember: record.teamMember !== false,
+				...(connection ? { connection } : {}),
 			});
 		}
 	} catch {
-		return [{ ...DEFAULT_AI_CHAT_AGENT }];
+		return BUILT_IN_AI_CHAT_AGENTS.map(agent => ({ ...agent }));
 	}
 	return result;
 }

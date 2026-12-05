@@ -14,7 +14,7 @@ import { ISecretStorageService } from '../../../../../platform/secrets/common/se
 import { TestSecretStorageService } from '../../../../../platform/secrets/test/common/testSecretStorageService.js';
 import { InMemoryStorageService, IStorageService, StorageScope } from '../../../../../platform/storage/common/storage.js';
 import { AIChatService } from '../../browser/aiChatService.js';
-import { AIChatTools } from '../../browser/aiChatTools.js';
+import { AIChatTools, IAIChatToolExecutionScope } from '../../browser/aiChatTools.js';
 import { IAIChatTransportService } from '../../common/aiChatTransport.js';
 import { AIChatApprovalMode, IAIChatTaskItem } from '../../common/aiChatSession.js';
 
@@ -246,7 +246,7 @@ suite('AI Chat service', () => {
 			instructions: 'Prioritize security regressions and edge cases.',
 		});
 		const restored = store.add(instantiation.createInstance(AIChatService));
-		assert.strictEqual(restored.agents.length, 2);
+		assert.strictEqual(restored.agents.length, 5);
 		assert.strictEqual(restored.activeAgent.id, created.id);
 		assert.strictEqual(restored.activeAgent.name, 'Reviewer');
 		assert.strictEqual(restored.activeAgent.shape, 'hexagon');
@@ -260,9 +260,11 @@ suite('AI Chat service', () => {
 		assert.ok(openCodePrompt.includes('Prioritize security regressions and edge cases.'));
 
 		restored.deleteAgent('meri');
+		restored.deleteAgent('scout');
 		assert.ok(restored.agents.some(agent => agent.id === 'meri'));
+		assert.ok(restored.agents.some(agent => agent.id === 'scout'));
 		restored.deleteAgent(created.id);
-		assert.deepStrictEqual(restored.agents.map(agent => agent.id), ['meri']);
+		assert.deepStrictEqual(restored.agents.map(agent => agent.id), ['meri', 'scout', 'builder', 'verifier']);
 		assert.strictEqual(restored.activeAgent.id, 'meri');
 	});
 
@@ -548,5 +550,371 @@ suite('AI Chat service', () => {
 		const toolResultMsg = requests[1].messages?.find(m => m.role === 'user' && m.content.includes('Glass Dark (Recommended)'));
 		assert.ok(toolResultMsg?.content.includes('Custom: Include sticky top nav'));
 		assert.ok(out.includes('Building with Glass Dark'));
+	});
+
+	test('team mode defaults off, persists opt-in toggle & per-agent overrides, and omits team instructions when disabled', async () => {
+		const seenSystems: string[] = [];
+		instantiation.stub(IAIChatTransportService, {
+			request: async (_url, init) => {
+				const body = JSON.parse(String(init.body)) as { messages: { role: string; content: string }[] };
+				seenSystems.push(body.messages[0]?.content || '');
+				return new Response(JSON.stringify({ choices: [{ message: { content: 'Handled directly.' } }] }), { headers: { 'Content-Type': 'application/json' } });
+			},
+		});
+		const service = store.add(instantiation.createInstance(AIChatService));
+		assert.strictEqual(service.teamEnabled, false);
+		await service.send([{ role: 'user', content: 'Say hello' }], () => { }, CancellationToken.None, 'agent');
+		assert.strictEqual(seenSystems[0].includes('delegate_tasks'), false);
+
+		await service.setTeamEnabled(true);
+		service.updateAgent('scout', { connection: { endpoint: 'http://127.0.0.1:11434', model: 'fast-scout', application: 'ollama' } });
+		const helper = service.createAgent({ name: 'Docs', teamMember: false });
+
+		const reloaded = store.add(instantiation.createInstance(AIChatService));
+		assert.strictEqual(reloaded.teamEnabled, true);
+		assert.deepStrictEqual(reloaded.resolveAgent('scout').connection, { endpoint: 'http://127.0.0.1:11434', model: 'fast-scout', application: 'ollama' });
+		assert.strictEqual(reloaded.resolveAgent(helper.id).teamMember, false);
+
+		await reloaded.send([{ role: 'user', content: 'Inspect repo' }], () => { }, CancellationToken.None, 'agent');
+		assert.ok(seenSystems[1].includes('delegate_tasks'));
+		assert.ok(!seenSystems[1].includes('- Docs ('));
+	});
+
+	test('orchestrates delegated Scout, Builder, and Verifier sub-agents with dependency ordering, scoped edits, and usage aggregation', async () => {
+		let meriTurn = 0;
+		let scoutTurn = 0;
+		let builderTurn = 0;
+		let verifierTurn = 0;
+		const timeline: string[] = [];
+		instantiation.stub(IAIChatTransportService, {
+			request: async (_url, init) => {
+				const body = JSON.parse(String(init.body)) as { model: string; messages: { role: string; content: string }[] };
+				const system = body.messages[0]?.content || '';
+				if (system.includes('Team Orchestration Mode')) {
+					meriTurn++;
+					if (meriTurn === 1) {
+						return new Response(JSON.stringify({
+							choices: [{
+								message: {
+									content: '```ide-tool\n' + JSON.stringify({
+										tool: 'delegate_tasks',
+										tasks: [
+											{ id: 't-read', agentId: 'scout', title: 'Inspect auth', brief: 'Read auth.ts', mode: 'read', scopePaths: ['src/auth.ts'] },
+											{ id: 't-edit', agentId: 'builder', title: 'Fix auth', brief: 'Update auth.ts', mode: 'edit', scopePaths: ['src/auth.ts'], dependsOn: ['t-read'] },
+											{ id: 't-verify', agentId: 'verifier', title: 'Verify auth', brief: 'Check auth.ts', mode: 'read', scopePaths: ['src/auth.ts'], dependsOn: ['t-edit'] },
+										],
+									}) + '\n```',
+								},
+							}],
+							usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 },
+						}), { headers: { 'Content-Type': 'application/json' } });
+					}
+					const toolResult = body.messages[body.messages.length - 1]?.content || '';
+					assert.ok(toolResult.includes('Scout summary: found export'));
+					assert.ok(toolResult.includes('Builder summary: updated auth'));
+					assert.ok(toolResult.includes('Verifier summary: checks clean'));
+					return new Response(JSON.stringify({
+						choices: [{ message: { content: 'Team completed and verified the auth update.' } }],
+						usage: { prompt_tokens: 15, completion_tokens: 10, total_tokens: 25 },
+					}), { headers: { 'Content-Type': 'application/json' } });
+				}
+				if (system.includes('sub-agent "Scout"')) {
+					scoutTurn++;
+					timeline.push(`scout:${scoutTurn}`);
+					if (scoutTurn === 1) {
+						return new Response(JSON.stringify({
+							choices: [{ message: { content: '```ide-tool\n{"tool":"read_file","path":"src/auth.ts"}\n```' } }],
+							usage: { total_tokens: 10 },
+						}), { headers: { 'Content-Type': 'application/json' } });
+					}
+					return new Response(JSON.stringify({ choices: [{ message: { content: 'Scout summary: found export' } }], usage: { total_tokens: 5 } }), { headers: { 'Content-Type': 'application/json' } });
+				}
+				if (system.includes('sub-agent "Builder"')) {
+					builderTurn++;
+					timeline.push(`builder:${builderTurn}`);
+					if (builderTurn === 1) {
+						return new Response(JSON.stringify({
+							choices: [{ message: { content: '```ide-tool\n{"tool":"propose_edit","path":"src/auth.ts","original":"a","modified":"b"}\n```' } }],
+							usage: { total_tokens: 12 },
+						}), { headers: { 'Content-Type': 'application/json' } });
+					}
+					return new Response(JSON.stringify({ choices: [{ message: { content: 'Builder summary: updated auth' } }], usage: { total_tokens: 8 } }), { headers: { 'Content-Type': 'application/json' } });
+				}
+				verifierTurn++;
+				timeline.push(`verifier:${verifierTurn}`);
+				if (verifierTurn === 1) {
+					return new Response(JSON.stringify({
+						choices: [{ message: { content: '```ide-tool\n{"tool":"read_file","path":"src/auth.ts"}\n```' } }],
+						usage: { total_tokens: 6 },
+					}), { headers: { 'Content-Type': 'application/json' } });
+				}
+				return new Response(JSON.stringify({ choices: [{ message: { content: 'Verifier summary: checks clean' } }], usage: { total_tokens: 4 } }), { headers: { 'Content-Type': 'application/json' } });
+			},
+		});
+
+		const scopesSeen: unknown[] = [];
+		let acceptedCount = 0;
+		const acceptActors: string[] = [];
+		instantiation.stubInstance(AIChatTools, {
+			workspaceDescription: 'workspace',
+			execute: async (content, _readFiles, _token, scope) => {
+				scopesSeen.push(scope);
+				if (content.includes('propose_edit')) {
+					return {
+						text: 'Prepared edit',
+						proposal: { resource: URI.file('/workspace/src/auth.ts'), original: 'a', modified: 'b', isNewFile: false, state: 'pending' },
+					};
+				}
+				return { text: '1: export const a = 1;' };
+			},
+			accept: async proposal => { acceptedCount++; proposal.state = 'accepted'; },
+		});
+
+		const service = store.add(instantiation.createInstance(AIChatService));
+		const taskEvents: string[] = [];
+		const stepActors: string[] = [];
+		let totalTokens = 0;
+		let output = '';
+		await service.send([{ role: 'user', content: 'Inspect, update, and verify src/auth.ts' }], text => output += text, CancellationToken.None, 'agent', undefined, {
+			approval: 'full',
+			teamEnabled: true,
+			beforeAcceptProposal: (_proposal, _token, actor) => { if (actor) { acceptActors.push(actor.id); } },
+			onUsage: usage => { totalTokens += usage.total || 0; },
+			onStep: step => { stepActors.push(`${step.agentId || 'none'}:${step.tool}:${step.state}`); },
+			onTeamTask: task => { taskEvents.push(`${task.id}:${task.agentId}:${task.state}`); },
+		});
+
+		assert.deepStrictEqual(timeline, ['scout:1', 'scout:2', 'builder:1', 'builder:2', 'verifier:1', 'verifier:2']);
+		assert.strictEqual(acceptedCount, 1);
+		assert.deepStrictEqual(acceptActors, ['builder']);
+		assert.strictEqual(totalTokens, 100);
+		assert.ok(output.includes('Team completed and verified the auth update.'));
+		assert.ok(scopesSeen.some(s => Boolean((s as { readOnly?: boolean })?.readOnly) === true));
+		assert.ok(scopesSeen.some(s => (s as { allowedWritePaths?: string[] })?.allowedWritePaths?.includes('src/auth.ts')));
+		assert.ok(stepActors.includes('scout:read_file:done'));
+		assert.ok(stepActors.includes('builder:propose_edit:done'));
+		assert.ok(stepActors.includes('verifier:read_file:done'));
+		assert.ok(taskEvents.includes('t-read:scout:done'));
+		assert.ok(taskEvents.includes('t-edit:builder:done'));
+		assert.ok(taskEvents.includes('t-verify:verifier:done'));
+	});
+
+	test('combines Dual-Model Planner Lead Meri with Worker sub-agents and per-agent custom model overrides', async () => {
+		const modelsCalled: { who: string; model: string }[] = [];
+		const phases: string[] = [];
+		let meriCalls = 0;
+		instantiation.stub(IAIChatTransportService, {
+			request: async (_url, init) => {
+				const body = JSON.parse(String(init.body)) as { model: string; messages: { role: string; content: string }[] };
+				const system = body.messages[0]?.content || '';
+				if (system.includes('Team Orchestration Mode')) {
+					modelsCalled.push({ who: 'meri', model: body.model });
+					meriCalls++;
+					if (meriCalls === 1) {
+						return new Response(JSON.stringify({
+							choices: [{
+								message: {
+									content: '```ide-tool\n' + JSON.stringify({
+										tool: 'delegate_tasks',
+										tasks: [
+											{ id: 'r1', agentId: 'scout', title: 'Read code', brief: 'Inspect app.ts', mode: 'read' },
+											{ id: 'v1', agentId: 'verifier', title: 'Review code', brief: 'Verify app.ts', mode: 'read', dependsOn: ['r1'] },
+										],
+									}) + '\n```',
+								},
+							}],
+						}), { headers: { 'Content-Type': 'application/json' } });
+					}
+					return new Response(JSON.stringify({ choices: [{ message: { content: 'Lead Meri synthesized team results.' } }] }), { headers: { 'Content-Type': 'application/json' } });
+				}
+				const who = system.includes('sub-agent "Scout"') ? 'scout' : 'verifier';
+				modelsCalled.push({ who, model: body.model });
+				return new Response(JSON.stringify({ choices: [{ message: { content: `${who} done` } }] }), { headers: { 'Content-Type': 'application/json' } });
+			},
+		});
+
+		const service = store.add(instantiation.createInstance(AIChatService));
+		await service.setDualModelEnabled(true);
+		await service.setTeamEnabled(true);
+		await service.selectRoleConnection('planner', { endpoint: 'http://localhost:11434/v1', model: 'strong-planner', apiFormat: 'openai', reasoningLevels: ['high'] });
+		await service.selectRoleConnection('worker', { endpoint: 'http://localhost:11434/v1', model: 'fast-worker', apiFormat: 'openai' });
+		service.updateAgent('verifier', { connection: { endpoint: 'http://localhost:11434/v1', model: 'custom-verifier' } });
+
+		let reply = '';
+		await service.send([{ role: 'user', content: 'Review architecture' }], chunk => reply += chunk, CancellationToken.None, 'agent', undefined, {
+			effort: 'high',
+			onPhaseChange: (phase, model) => phases.push(`${phase}:${model}`),
+		});
+
+		assert.deepStrictEqual(modelsCalled, [
+			{ who: 'meri', model: 'strong-planner' },
+			{ who: 'scout', model: 'fast-worker' },
+			{ who: 'verifier', model: 'custom-verifier' },
+			{ who: 'meri', model: 'strong-planner' },
+		]);
+		assert.deepStrictEqual(phases, [
+			'planning:strong-planner',
+			'executing:fast-worker',
+			'planning:strong-planner',
+		]);
+		assert.ok(reply.includes('Lead Meri synthesized team results.'));
+	});
+
+	test('cancelling parent request aborts active sub-agents and marks remaining tasks cancelled', async () => {
+		const source = store.add(new CancellationTokenSource());
+		let builderStarted = false;
+		let meriTurn = 0;
+		instantiation.stub(IAIChatTransportService, {
+			request: async (_url, init) => {
+				const body = JSON.parse(String(init.body)) as { messages: { role: string; content: string }[] };
+				const system = body.messages[0]?.content || '';
+				if (system.includes('Team Orchestration Mode')) {
+					meriTurn++;
+					return new Response(JSON.stringify({
+						choices: [{
+							message: {
+								content: '```ide-tool\n' + JSON.stringify({
+									tool: 'delegate_tasks',
+									tasks: [
+										{ id: 't1', agentId: 'scout', title: 'Inspect', brief: 'Read', mode: 'read' },
+										{ id: 't2', agentId: 'builder', title: 'Edit', brief: 'Edit', mode: 'edit', dependsOn: ['t1'] },
+									],
+								}) + '\n```',
+							},
+						}],
+					}), { headers: { 'Content-Type': 'application/json' } });
+				}
+				if (system.includes('sub-agent "Builder"')) {
+					builderStarted = true;
+				}
+				return new Response(JSON.stringify({ choices: [{ message: { content: '```ide-tool\n{"tool":"read_file","path":"a.ts"}\n```' } }] }), { headers: { 'Content-Type': 'application/json' } });
+			},
+		});
+		instantiation.stubInstance(AIChatTools, {
+			workspaceDescription: 'workspace',
+			execute: async () => {
+				source.cancel();
+				return { text: 'content' };
+			},
+		});
+
+		const service = store.add(instantiation.createInstance(AIChatService));
+		const states: string[] = [];
+		await assert.rejects(
+			service.send([{ role: 'user', content: 'Run and cancel' }], () => { }, source.token, 'agent', undefined, {
+				approval: 'full',
+				teamEnabled: true,
+				onTeamTask: task => states.push(`${task.id}:${task.state}`),
+			}),
+			/Canceled/,
+		);
+		assert.strictEqual(meriTurn, 1);
+		assert.strictEqual(builderStarted, false);
+		assert.ok(states.includes('t1:cancelled'));
+		assert.ok(states.includes('t2:cancelled'));
+	});
+
+	test('removes individual saved connections and updates active or role pointers safely', async () => {
+		const configuration = new class extends TestConfigurationService {
+			override updateValue(key: string, value: string): Promise<void> { return this.setUserConfiguration(key, value); }
+		}({ aiChat: { endpoint: '', model: '', connections: [] } });
+		store.add(configuration.onDidChangeConfigurationEmitter);
+		instantiation.stub(IConfigurationService, configuration);
+		const service = store.add(instantiation.createInstance(AIChatService));
+		const connA = { endpoint: 'https://api.openai.com/v1', model: 'gpt-4.1', apiFormat: 'openai' as const };
+		const connB = { endpoint: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-5', apiFormat: 'anthropic' as const };
+		await service.configure(connA, '');
+		await service.configure(connB, '');
+		await service.selectRoleConnection('planner', connA);
+		await service.selectRoleConnection('worker', connB);
+		assert.strictEqual(service.savedConnections.length, 2);
+
+		await service.removeSavedConnection(connB);
+		assert.strictEqual(service.savedConnections.length, 1);
+		assert.strictEqual(service.savedConnections[0].model, 'gpt-4.1');
+		assert.strictEqual(service.connection.model, 'gpt-4.1');
+		assert.strictEqual(service.workerConnection.model, 'gpt-4.1');
+
+		await service.removeSavedConnection(connA);
+		assert.strictEqual(service.savedConnections.length, 0);
+		assert.strictEqual(service.connection.model, '');
+	});
+
+	test('requires user approval in approve mode for run_command, delete_file, and rename_file', async () => {
+		for (const toolBlock of [
+			'{"tool":"run_command","command":"npm test"}',
+			'{"tool":"delete_file","path":"old.ts"}',
+			'{"tool":"rename_file","path":"old.ts","newPath":"new.ts"}',
+		]) {
+			const prompts: string[] = [];
+			let executed = false;
+			let toolMessage = '';
+			instantiation.stub(IAIChatTransportService, {
+				request: async () => new Response(JSON.stringify({ choices: [{ message: { content: '```ide-tool\n' + toolBlock + '\n```' } }] }), { headers: { 'Content-Type': 'application/json' } }),
+			});
+			instantiation.stubInstance(AIChatTools, {
+				workspaceDescription: 'workspace',
+				execute: async () => { executed = true; return { text: 'ok' }; },
+			});
+			const service = store.add(instantiation.createInstance(AIChatService));
+			await service.send([{ role: 'user', content: 'Go' }], () => { }, CancellationToken.None, 'agent', text => { toolMessage = text; }, {
+				approval: 'approve',
+				approveTool: async tool => { prompts.push(tool); return false; },
+			});
+			assert.strictEqual(prompts.length, 1);
+			assert.strictEqual(executed, false);
+			assert.ok(toolMessage.includes('not approved'));
+		}
+	});
+
+	test('enforces Verifier allowCommands=true while Scout keeps allowCommands=false in delegated team runs', async () => {
+		const capturedScopes = new Map<string, IAIChatToolExecutionScope | undefined>();
+		instantiation.stub(IAIChatTransportService, {
+			request: async (_url, init) => {
+				const body = JSON.parse(String(init.body)) as { messages: { role: string; content: string }[] };
+				const system = body.messages[0]?.content || '';
+				if (system.includes('Team Orchestration Mode')) {
+					const hasResult = body.messages.some(m => m.role === 'user' && m.content.startsWith('IDE tool result'));
+					return new Response(JSON.stringify({
+						choices: [{
+							message: {
+								content: hasResult
+									? 'Verified cleanly.'
+									: '```ide-tool\n' + JSON.stringify({
+										tool: 'delegate_tasks',
+										tasks: [
+											{ id: 's1', agentId: 'scout', title: 'Inspect', brief: 'Inspect files', mode: 'read' },
+											{ id: 'v1', agentId: 'verifier', title: 'Test', brief: 'Run tests', mode: 'read' },
+										],
+									}) + '\n```',
+							},
+						}],
+					}), { headers: { 'Content-Type': 'application/json' } });
+				}
+				const who = system.includes('sub-agent "Scout"') ? 'scout' : 'verifier';
+				if (body.messages.some(m => m.role === 'user' && m.content.startsWith('IDE tool result'))) {
+					return new Response(JSON.stringify({ choices: [{ message: { content: `${who} done` } }] }), { headers: { 'Content-Type': 'application/json' } });
+				}
+				return new Response(JSON.stringify({
+					choices: [{ message: { content: who === 'scout' ? '```ide-tool\n{"tool":"read_file","path":"a.ts"}\n```' : '```ide-tool\n{"tool":"run_command","command":"npm test"}\n```' } }],
+				}), { headers: { 'Content-Type': 'application/json' } });
+			},
+		});
+		instantiation.stubInstance(AIChatTools, {
+			workspaceDescription: 'workspace',
+			execute: async (raw, _reads, _token, scope) => {
+				if (raw.includes('read_file')) { capturedScopes.set('scout', scope); }
+				if (raw.includes('run_command')) { capturedScopes.set('verifier', scope); }
+				return { text: 'Tool executed cleanly' };
+			},
+		});
+
+		const service = store.add(instantiation.createInstance(AIChatService));
+		await service.setTeamEnabled(true);
+		let reply = '';
+		await service.send([{ role: 'user', content: 'Inspect and verify' }], c => reply += c, CancellationToken.None, 'agent', undefined, { approval: 'full' });
+		assert.deepStrictEqual(capturedScopes.get('scout'), { readOnly: true, allowedWritePaths: [], allowCommands: false });
+		assert.deepStrictEqual(capturedScopes.get('verifier'), { readOnly: true, allowedWritePaths: [], allowCommands: true });
+		assert.ok(reply.includes('Verified cleanly.'));
 	});
 });

@@ -5,7 +5,7 @@
 
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
-import { IAIApplicationModel, IOpenCodeGeneration, IOpenCodeGenerationResult } from '../../../../platform/ai/common/aiApplications.js';
+import { IAIApplicationModel, IAIChatCommandRequest, IAIChatCommandResult, IOpenCodeGeneration, IOpenCodeGenerationResult } from '../../../../platform/ai/common/aiApplications.js';
 
 export interface IAIChatTransportOptions {
 	readonly transport?: 'auto' | 'direct' | 'proxy';
@@ -20,4 +20,5 @@ export interface IAIChatTransportService {
 	getOpenCodeModels(directory: string | undefined, token: CancellationToken): Promise<readonly IAIApplicationModel[]>;
 	generateOpenCode(input: IOpenCodeGeneration, token: CancellationToken): Promise<string>;
 	generateOpenCodeDetailed?(input: IOpenCodeGeneration, token: CancellationToken): Promise<IOpenCodeGenerationResult>;
+	runCommand?(request: IAIChatCommandRequest, token: CancellationToken): Promise<IAIChatCommandResult>;
 }

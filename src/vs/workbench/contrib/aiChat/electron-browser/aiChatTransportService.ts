@@ -6,7 +6,7 @@
 import { CancellationToken, CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
 import { listenStream } from '../../../../base/common/stream.js';
-import { aiApplicationsChannelName, IAIApplicationModel, IOpenCodeGeneration, IOpenCodeGenerationResult } from '../../../../platform/ai/common/aiApplications.js';
+import { aiApplicationsChannelName, aiWorkspaceCommandChannelName, IAIApplicationModel, IAIChatCommandRequest, IAIChatCommandResult, IOpenCodeGeneration, IOpenCodeGenerationResult } from '../../../../platform/ai/common/aiApplications.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { ISharedProcessService } from '../../../../platform/ipc/electron-browser/services.js';
 import { requestStream, requestStreamChannelName } from '../../../../platform/request/common/requestStreamIpc.js';
@@ -27,6 +27,10 @@ export class NativeAIChatTransportService extends BrowserAIChatTransportService 
 
 	override generateOpenCodeDetailed(input: IOpenCodeGeneration, token: CancellationToken): Promise<IOpenCodeGenerationResult> {
 		return this.sharedProcessService.getChannel(aiApplicationsChannelName).call('opencode.generateDetailed', input, token);
+	}
+
+	runCommand(request: IAIChatCommandRequest, token: CancellationToken): Promise<IAIChatCommandResult> {
+		return this.sharedProcessService.getChannel(aiWorkspaceCommandChannelName).call('workspace.runCommand', request, token);
 	}
 
 	protected override async directRequest(url: string, init: RequestInit): Promise<Response> {

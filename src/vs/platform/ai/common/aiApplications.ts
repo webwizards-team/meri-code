@@ -4,6 +4,20 @@
  *--------------------------------------------------------------------------------------------*/
 
 export const aiApplicationsChannelName = 'aiApplications';
+export const aiWorkspaceCommandChannelName = 'aiWorkspaceCommand';
+
+export interface IAIChatCommandRequest {
+	readonly command: string;
+	readonly cwd: string;
+	readonly timeoutMs?: number;
+}
+
+export interface IAIChatCommandResult {
+	readonly exitCode: number;
+	readonly output: string;
+	readonly timedOut?: boolean;
+	readonly truncated?: boolean;
+}
 
 /** Public model metadata only. Provider settings, headers, and credentials stay in OpenCode. */
 export interface IAIApplicationModel {

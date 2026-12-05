@@ -7,7 +7,7 @@ import * as assert from 'assert';
 import { CancellationToken, CancellationTokenSource } from '../../../../../base/common/cancellation.js';
 import { isCancellationError } from '../../../../../base/common/errors.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { createThinkTagParser, getAIChatApiFormat, getAIChatUrl, getChatCompletionsUrl, IAIChatUsage, requestAIChat } from '../../common/aiChatProtocol.js';
+import { createThinkTagParser, formatAIChatSubagentInstructions, getAIChatApiFormat, getAIChatUrl, getChatCompletionsUrl, IAIChatImagePart, IAIChatUsage, requestAIChat } from '../../common/aiChatProtocol.js';
 
 suite('AI Chat protocol', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -324,5 +324,50 @@ suite('AI Chat protocol', () => {
 		await requestAIChat('https://example.com/v1', 'model', undefined, [], chunk => jsonOut += chunk, CancellationToken.None, async () => new Response(JSON.stringify(jsonPayload), { headers: { 'Content-Type': 'application/json' } }), 'agent', { stream: false });
 		assert.ok(jsonOut.includes('"tool":"open_preview"'));
 		assert.ok(jsonOut.includes('"path":"login.html"'));
+	});
+
+	test('serializes multimodal image attachments cleanly across all API formats', async () => {
+		const image: IAIChatImagePart = { mimeType: 'image/png', base64: 'iVBORw0KGgo=', name: 'screen.png' };
+		const seenBodies: Record<string, unknown> = {};
+		for (const apiFormat of ['openai', 'responses', 'anthropic', 'gemini', 'ollama'] as const) {
+			const fetcher: typeof fetch = async (_url, init) => {
+				seenBodies[apiFormat] = JSON.parse(String(init?.body));
+				return new Response(JSON.stringify(
+					apiFormat === 'responses' ? { output_text: 'OK' }
+						: apiFormat === 'anthropic' ? { content: [{ type: 'text', text: 'OK' }] }
+							: apiFormat === 'gemini' ? { candidates: [{ content: { parts: [{ text: 'OK' }] } }] }
+								: apiFormat === 'ollama' ? { message: { content: 'OK' } }
+									: { choices: [{ message: { content: 'OK' } }] },
+				), { headers: { 'Content-Type': 'application/json' } });
+			};
+			await requestAIChat('https://example.com/v1', 'vision-model', undefined, [{ role: 'user', content: 'Check UI', images: [image] }], () => { }, CancellationToken.None, fetcher, 'chat', { apiFormat });
+		}
+
+		assert.deepStrictEqual((seenBodies.openai as { messages: unknown[] }).messages[1], {
+			role: 'user',
+			content: [{ type: 'text', text: 'Check UI' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } }],
+		});
+		assert.deepStrictEqual((seenBodies.responses as { input: unknown[] }).input[0], {
+			role: 'user',
+			content: [{ type: 'input_text', text: 'Check UI' }, { type: 'input_image', image_url: 'data:image/png;base64,iVBORw0KGgo=' }],
+		});
+		assert.deepStrictEqual((seenBodies.anthropic as { messages: unknown[] }).messages[0], {
+			role: 'user',
+			content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } }, { type: 'text', text: 'Check UI' }],
+		});
+		assert.deepStrictEqual((seenBodies.gemini as { contents: unknown[] }).contents[0], {
+			role: 'user',
+			parts: [{ inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgo=' } }, { text: 'Check UI' }],
+		});
+		assert.deepStrictEqual((seenBodies.ollama as { messages: unknown[] }).messages[1], {
+			role: 'user',
+			content: 'Check UI',
+			images: ['iVBORw0KGgo='],
+		});
+
+		const verifierPrompt = formatAIChatSubagentInstructions('Verifier', 'verify', '', 'read', ['.']);
+		const scoutPrompt = formatAIChatSubagentInstructions('Scout', 'explore', '', 'read', ['.']);
+		assert.ok(verifierPrompt.includes('run_command') && verifierPrompt.includes('Do NOT modify'));
+		assert.ok(scoutPrompt.includes('Do NOT modify files or run commands'));
 	});
 });
