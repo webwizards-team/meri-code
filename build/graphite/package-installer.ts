@@ -47,6 +47,18 @@ using System.Reflection;
 [assembly: AssemblyInformationalVersion("${version}")]
 `, 'utf8');
 
+const manifestPath = path.join(buildTemp, 'app.manifest');
+fs.writeFileSync(manifestPath, `<?xml version="1.0" encoding="utf-8"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+	<application xmlns="urn:schemas-microsoft-com:asm.v3">
+		<windowsSettings>
+			<longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+			<dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+		</windowsSettings>
+	</application>
+</assembly>
+`, 'utf8');
+
 const fxDir = String.raw`C:\Windows\Microsoft.NET\Framework64\v4.0.30319`;
 const csc = path.join(fxDir, 'csc.exe');
 const wpfDir = path.join(fxDir, 'WPF');
@@ -60,6 +72,7 @@ execFileSync(csc, [
 	'/target:winexe',
 	'/platform:x64',
 	`/win32icon:${iconPath}`,
+	`/win32manifest:${manifestPath}`,
 	`/out:${stubExe}`,
 	`/reference:${path.join(fxDir, 'Microsoft.CSharp.dll')}`,
 	`/reference:${path.join(fxDir, 'System.Drawing.dll')}`,

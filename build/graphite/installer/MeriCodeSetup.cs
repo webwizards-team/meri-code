@@ -20,6 +20,8 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+using System.ComponentModel;
 
 namespace MeriCodeSetup {
 	internal sealed class BoundedReadStream : Stream {
@@ -161,6 +163,135 @@ namespace MeriCodeSetup {
 		private static extern IntPtr SendMessageTimeout(
 			IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam,
 			uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
+
+		[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+		private static extern bool CreateDirectoryW(string lpPathName, IntPtr lpSecurityAttributes);
+
+		[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+		private static extern SafeFileHandle CreateFileW(
+			string lpFileName, uint dwDesiredAccess, uint dwShareMode,
+			IntPtr lpSecurityAttributes, uint dwCreationDisposition,
+			uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+
+		[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+		private static extern bool DeleteFileW(string lpFileName);
+
+		[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+		private static extern bool RemoveDirectoryW(string lpPathName);
+
+		[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+		private struct WIN32_FIND_DATAW {
+			public uint dwFileAttributes;
+			public System.Runtime.InteropServices.ComTypes.FILETIME ftCreationTime;
+			public System.Runtime.InteropServices.ComTypes.FILETIME ftLastAccessTime;
+			public System.Runtime.InteropServices.ComTypes.FILETIME ftLastWriteTime;
+			public uint nFileSizeHigh;
+			public uint nFileSizeLow;
+			public uint dwReserved0;
+			public uint dwReserved1;
+			[MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+			public string cFileName;
+			[MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)]
+			public string cAlternateFileName;
+		}
+
+		[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+		private static extern IntPtr FindFirstFileW(string lpFileName, out WIN32_FIND_DATAW lpFindFileData);
+
+		[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+		private static extern bool FindNextFileW(IntPtr hFindFile, out WIN32_FIND_DATAW lpFindFileData);
+
+		[DllImport("kernel32.dll", SetLastError = true)]
+		private static extern bool FindClose(IntPtr hFindFile);
+
+		private static string ToExtendedPath(string path) {
+			if (path.StartsWith(@"\\?\", StringComparison.Ordinal)) {
+				return path;
+			}
+			if (path.StartsWith(@"\\", StringComparison.Ordinal)) {
+				return @"\\?\UNC\" + path.Substring(2);
+			}
+			return @"\\?\" + path;
+		}
+
+		private static void EnsureLongDirectory(string fullDir, HashSet<string> createdCache) {
+			if (string.IsNullOrEmpty(fullDir)) {
+				return;
+			}
+			fullDir = fullDir.TrimEnd('\\', '/');
+			if (createdCache != null && createdCache.Contains(fullDir)) {
+				return;
+			}
+			if (fullDir.Length < 245 && Directory.Exists(fullDir)) {
+				if (createdCache != null) { createdCache.Add(fullDir); }
+				return;
+			}
+			int lastSep = fullDir.LastIndexOf('\\');
+			if (lastSep > 2) {
+				string parent = fullDir.Substring(0, lastSep);
+				if (!(parent.Length == 2 && parent[1] == ':')) {
+					EnsureLongDirectory(parent, createdCache);
+				}
+			}
+			string ext = ToExtendedPath(fullDir);
+			if (!CreateDirectoryW(ext, IntPtr.Zero)) {
+				int err = Marshal.GetLastWin32Error();
+				// 183 = ERROR_ALREADY_EXISTS, 5 can occur on existing drive root
+				if (err != 183 && err != 5) {
+					throw new Win32Exception(err, "Unable to create directory: " + fullDir);
+				}
+			}
+			if (createdCache != null) {
+				createdCache.Add(fullDir);
+			}
+		}
+
+		private static FileStream OpenLongWriteStream(string fullPath) {
+			if (fullPath.Length < 245) {
+				return new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.None, 262144);
+			}
+			SafeFileHandle handle = CreateFileW(
+				ToExtendedPath(fullPath),
+				0x40000000u,
+				0u,
+				IntPtr.Zero,
+				2u,
+				0x80u,
+				IntPtr.Zero);
+			if (handle.IsInvalid) {
+				int err = Marshal.GetLastWin32Error();
+				handle.Dispose();
+				throw new Win32Exception(err, "Unable to write file: " + fullPath);
+			}
+			return new FileStream(handle, FileAccess.Write, 262144);
+		}
+
+		private static void DeleteLongDirectoryTree(string dirPath, string skipFilePath) {
+			WIN32_FIND_DATAW findData;
+			string search = ToExtendedPath(dirPath.TrimEnd('\\')) + @"\*";
+			IntPtr handle = FindFirstFileW(search, out findData);
+			if (handle == new IntPtr(-1)) {
+				return;
+			}
+			try {
+				do {
+					string name = findData.cFileName;
+					if (name == "." || name == "..") {
+						continue;
+					}
+					string child = dirPath.TrimEnd('\\') + @"\" + name;
+					bool isDir = (findData.dwFileAttributes & 0x10u) != 0;
+					if (isDir) {
+						DeleteLongDirectoryTree(child, skipFilePath);
+						RemoveDirectoryW(ToExtendedPath(child));
+					} else if (skipFilePath == null || !string.Equals(child, skipFilePath, StringComparison.OrdinalIgnoreCase)) {
+						DeleteFileW(ToExtendedPath(child));
+					}
+				} while (FindNextFileW(handle, out findData));
+			} finally {
+				FindClose(handle);
+			}
+		}
 
 		public SetupWindow(bool uninstallMode, bool previewMode, string previewPage, string snapshotDir) {
 			_uninstallMode = uninstallMode;
@@ -909,12 +1040,13 @@ namespace MeriCodeSetup {
 			ShowPage(_progressPage);
 			UpdateProgressUi(0, "Checking running processes...", 0, 1);
 
+			long extractedBytes = 0;
 			try {
 				await Task.Run(delegate {
 					CloseRunningInstances(targetDir);
-					ExtractPayload(targetDir, _payload);
+					extractedBytes = ExtractPayload(targetDir, _payload);
 					InstallUninstallerStub(targetDir, _payload.Offset);
-					CreateShortcutsAndRegistry(targetDir, makeDesktop, addToPath);
+					CreateShortcutsAndRegistry(targetDir, makeDesktop, addToPath, extractedBytes);
 				});
 
 				_createdDesktopShortcut = makeDesktop;
@@ -956,8 +1088,8 @@ namespace MeriCodeSetup {
 			} catch { }
 		}
 
-		private void ExtractPayload(string targetDir, PayloadMeta payload) {
-			ExtractPayloadStatic(targetDir, payload, delegate(double pct, string currentLabel, long doneBytes, long totalBytes) {
+		private long ExtractPayload(string targetDir, PayloadMeta payload) {
+			long bytes = ExtractPayloadStatic(targetDir, payload, delegate(double pct, string currentLabel, long doneBytes, long totalBytes) {
 				Dispatcher.BeginInvoke((Action)delegate {
 					UpdateProgressUi(pct, currentLabel, doneBytes, totalBytes);
 				});
@@ -965,14 +1097,17 @@ namespace MeriCodeSetup {
 			Dispatcher.Invoke(delegate {
 				UpdateProgressUi(1.0, "Creating shortcuts and finalizing...", 1, 1);
 			});
+			return bytes;
 		}
 
-		internal static void ExtractPayloadStatic(string targetDir, PayloadMeta payload, Action<double, string, long, long> onProgress) {
-			string normalizedRoot = System.IO.Path.GetFullPath(targetDir).TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
-			Directory.CreateDirectory(targetDir);
+		internal static long ExtractPayloadStatic(string targetDir, PayloadMeta payload, Action<double, string, long, long> onProgress) {
+			string rootFull = System.IO.Path.GetFullPath(targetDir).TrimEnd('\\', '/');
+			var dirCache = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			EnsureLongDirectory(rootFull, dirCache);
 
 			string selfPath = Assembly.GetExecutingAssembly().Location;
 			long lastUiTick = 0;
+			long totalBytesResult = 0;
 
 			using (var fs = new FileStream(selfPath, FileMode.Open, FileAccess.Read, FileShare.Read, 262144))
 			using (var bounded = new BoundedReadStream(fs, payload.Offset, payload.Length))
@@ -989,29 +1124,41 @@ namespace MeriCodeSetup {
 				}
 				int entryCount = br.ReadInt32();
 				long totalBytes = Math.Max(1L, br.ReadInt64());
+				totalBytesResult = totalBytes;
 				long writtenBytes = 0;
 				byte[] copyBuf = new byte[262144];
 
 				for (int i = 0; i < entryCount; i++) {
 					byte kind = br.ReadByte();
 					int pathLen = br.ReadInt32();
-					string relPath = Encoding.UTF8.GetString(br.ReadBytes(pathLen)).Replace('/', System.IO.Path.DirectorySeparatorChar);
-					if (System.IO.Path.IsPathRooted(relPath) || relPath.Contains("..")) {
-						throw new InvalidDataException("Unsafe entry path: " + relPath);
+					string rawRel = Encoding.UTF8.GetString(br.ReadBytes(pathLen));
+					if (System.IO.Path.IsPathRooted(rawRel)) {
+						throw new InvalidDataException("Unsafe rooted entry path: " + rawRel);
 					}
-					string destPath = System.IO.Path.GetFullPath(System.IO.Path.Combine(targetDir, relPath));
-					if (!destPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase)) {
-						throw new InvalidDataException("Path escape detected: " + relPath);
+					var safeSegs = new List<string>();
+					foreach (string seg in rawRel.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries)) {
+						if (seg == "." || seg == ".." || seg.IndexOf(':') >= 0) {
+							throw new InvalidDataException("Unsafe entry path segment: " + rawRel);
+						}
+						safeSegs.Add(seg);
 					}
+					if (safeSegs.Count == 0) {
+						continue;
+					}
+					string safeRel = string.Join(@"\", safeSegs.ToArray());
+					string destPath = rootFull + @"\" + safeRel;
 
 					if (kind == 1) {
-						Directory.CreateDirectory(destPath);
+						EnsureLongDirectory(destPath, dirCache);
 						continue;
 					}
 
 					long fileLen = br.ReadInt64();
-					Directory.CreateDirectory(System.IO.Path.GetDirectoryName(destPath));
-					using (var outFile = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None, 262144)) {
+					int lastSlash = destPath.LastIndexOf('\\');
+					if (lastSlash > rootFull.Length) {
+						EnsureLongDirectory(destPath.Substring(0, lastSlash), dirCache);
+					}
+					using (var outFile = OpenLongWriteStream(destPath)) {
 						long rem = fileLen;
 						while (rem > 0) {
 							int n = br.Read(copyBuf, 0, (int)Math.Min(copyBuf.Length, rem));
@@ -1026,13 +1173,15 @@ namespace MeriCodeSetup {
 								long now = Environment.TickCount;
 								if (now - lastUiTick > 45 || writtenBytes == totalBytes) {
 									lastUiTick = now;
-									onProgress(Math.Min(1.0, (double)writtenBytes / (double)totalBytes), relPath, writtenBytes, totalBytes);
+									onProgress(Math.Min(1.0, (double)writtenBytes / (double)totalBytes), safeRel, writtenBytes, totalBytes);
 								}
 							}
 						}
 					}
 				}
 			}
+
+			return totalBytesResult;
 		}
 
 		private void UpdateProgressUi(double fraction, string currentFile, long doneBytes, long totalBytes) {
@@ -1062,7 +1211,7 @@ namespace MeriCodeSetup {
 			}
 		}
 
-		private void CreateShortcutsAndRegistry(string targetDir, bool desktopShortcut, bool addToPath) {
+		private void CreateShortcutsAndRegistry(string targetDir, bool desktopShortcut, bool addToPath, long extractedBytes) {
 			string exePath = System.IO.Path.Combine(targetDir, "Meri Code.exe");
 			string uninstPath = System.IO.Path.Combine(targetDir, "Uninstall Meri Code.exe");
 
@@ -1076,14 +1225,7 @@ namespace MeriCodeSetup {
 				AddDirToUserPath(binDir);
 			}
 
-			long kbSize = 550000;
-			try {
-				long sum = 0;
-				foreach (string file in Directory.GetFiles(targetDir, "*", SearchOption.AllDirectories)) {
-					sum += new FileInfo(file).Length;
-				}
-				kbSize = Math.Max(1024L, sum / 1024L);
-			} catch { }
+			long kbSize = Math.Max(1024L, extractedBytes / 1024L);
 
 			using (var key = Registry.CurrentUser.CreateSubKey(UninstallRegPath)) {
 				if (key != null) {
@@ -1188,17 +1330,10 @@ namespace MeriCodeSetup {
 				RemoveDirFromUserPath(System.IO.Path.Combine(installDir, "bin"));
 				try { Registry.CurrentUser.DeleteSubKeyTree(UninstallRegPath, false); } catch { }
 
-				// Delete everything except the running uninstaller itself, then remove folder after exit
+				// Delete everything except the running uninstaller itself (supports long paths > 260 chars)
 				string self = Assembly.GetExecutingAssembly().Location;
 				try {
-					foreach (string dir in Directory.GetDirectories(installDir)) {
-						try { Directory.Delete(dir, true); } catch { }
-					}
-					foreach (string file in Directory.GetFiles(installDir)) {
-						if (!string.Equals(file, self, StringComparison.OrdinalIgnoreCase)) {
-							try { File.Delete(file); } catch { }
-						}
-					}
+					DeleteLongDirectoryTree(installDir, self);
 				} catch { }
 			});
 
