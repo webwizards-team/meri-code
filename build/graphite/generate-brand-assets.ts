@@ -10,65 +10,53 @@ import { execFileSync } from 'node:child_process';
 const root = path.resolve(import.meta.dirname, '../..');
 const previewPngArg = process.argv[2];
 
-function buildCurlyPath(cx: number, cy: number, baseR: number, lobes: number, amp: number, twist = 0): string {
-	let d = '';
-	for (let i = 0; i < lobes; i++) {
-		const a0 = (i / lobes) * Math.PI * 2 + twist;
-		const a1 = ((i + 1) / lobes) * Math.PI * 2 + twist;
-		const aMid = (a0 + a1) * 0.5;
-		const rEdge = baseR * (0.92 + 0.03 * Math.sin(i * 2.1));
-		const rTip = baseR + amp * (0.85 + 0.25 * Math.cos(i * 1.7));
-		const x0 = cx + Math.cos(a0) * rEdge;
-		const y0 = cy + Math.sin(a0) * rEdge;
-		const xc = cx + Math.cos(aMid) * rTip;
-		const yc = cy + Math.sin(aMid) * rTip;
-		const x1 = cx + Math.cos(a1) * rEdge;
-		const y1 = cy + Math.sin(a1) * rEdge;
-		if (i === 0) {
-			d += `M ${x0.toFixed(2)} ${y0.toFixed(2)} `;
-		}
-		d += `Q ${xc.toFixed(2)} ${yc.toFixed(2)} ${x1.toFixed(2)} ${y1.toFixed(2)} `;
-	}
-	return `${d}Z`;
-}
-
-// Centered inside a 120x120 viewBox inside a rounded obsidian-violet squircle badge
-const curlyPath = buildCurlyPath(60, 60, 35.5, 16, 7.6, 0);
-
+// Grok-style asymmetric close-up 3D sculpted Meri dome inside an obsidian squircle (120x120 viewBox)
 const svgContent = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
 	<defs>
-		<linearGradient id="meri-badge-bg" x1="0" y1="0" x2="1" y2="1">
-			<stop offset="0%" stop-color="#241942"/>
-			<stop offset="55%" stop-color="#151026"/>
-			<stop offset="100%" stop-color="#0D0A18"/>
+		<clipPath id="meri-squircle-clip">
+			<rect x="4" y="4" width="112" height="112" rx="27" ry="27"/>
+		</clipPath>
+		<linearGradient id="meri-slate-bg" x1="0.15" y1="0" x2="0.85" y2="1">
+			<stop offset="0%" stop-color="#2C2C31"/>
+			<stop offset="100%" stop-color="#131317"/>
 		</linearGradient>
-		<linearGradient id="meri-badge-ring" x1="0" y1="0" x2="1" y2="1">
-			<stop offset="0%" stop-color="#C4A8FF" stop-opacity="0.72"/>
-			<stop offset="100%" stop-color="#6F47BD" stop-opacity="0.35"/>
+		<linearGradient id="meri-rim-glow" x1="0.15" y1="0.05" x2="0.95" y2="0.85">
+			<stop offset="0%" stop-color="#F6F0FF"/>
+			<stop offset="100%" stop-color="#A882F5"/>
 		</linearGradient>
-		<linearGradient id="meri-body" x1="0.88" y1="0.1" x2="0.12" y2="0.92">
-			<stop offset="0%" stop-color="#C3A3FF"/>
-			<stop offset="48%" stop-color="#8B5FD6"/>
-			<stop offset="100%" stop-color="#4F2E94"/>
+		<linearGradient id="meri-clay-dome" x1="0.28" y1="0.08" x2="0.84" y2="0.94">
+			<stop offset="0%" stop-color="#DEC8FF"/>
+			<stop offset="35%" stop-color="#A070F2"/>
+			<stop offset="72%" stop-color="#6D3DC6"/>
+			<stop offset="100%" stop-color="#421D82"/>
 		</linearGradient>
-		<linearGradient id="meri-lens" x1="0" y1="0" x2="1" y2="1">
-			<stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
-			<stop offset="55%" stop-color="#ffffff" stop-opacity="0.04"/>
-			<stop offset="100%" stop-color="#ffffff" stop-opacity="0.16"/>
+		<radialGradient id="meri-cheek-shade" cx="0.82" cy="0.82" r="0.6">
+			<stop offset="0%" stop-color="#160830" stop-opacity="0.27"/>
+			<stop offset="100%" stop-color="#160830" stop-opacity="0"/>
+		</radialGradient>
+		<linearGradient id="meri-eye-dark" x1="0" y1="0" x2="1" y2="1">
+			<stop offset="0%" stop-color="#24242B"/>
+			<stop offset="100%" stop-color="#0B0B0F"/>
+		</linearGradient>
+		<linearGradient id="meri-squircle-border" x1="0" y1="0" x2="1" y2="1">
+			<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.55"/>
+			<stop offset="100%" stop-color="#A78BFA" stop-opacity="0.26"/>
 		</linearGradient>
 	</defs>
-	<rect x="4" y="4" width="112" height="112" rx="28" fill="url(#meri-badge-bg)" stroke="url(#meri-badge-ring)" stroke-width="2.5"/>
-	<path d="${curlyPath}" fill="url(#meri-body)"/>
-	<g transform="translate(60, 58.5) scale(0.88)">
-		<rect x="-17.35" y="-6.8" width="7.2" height="13.6" rx="3.6" fill="#171B24"/>
-		<rect x="10.15" y="-6.8" width="7.2" height="13.6" rx="3.6" fill="#171B24"/>
-		<ellipse cx="-12.6" cy="-3" rx="1.2" ry="2.1" fill="#ffffff" opacity="0.52" transform="rotate(-14 -12.6 -3)"/>
-		<ellipse cx="14.9" cy="-3" rx="1.2" ry="2.1" fill="#ffffff" opacity="0.52" transform="rotate(-14 14.9 -3)"/>
-		<path d="M -6.5 12.5 Q 0 18.2 6.5 12.5" fill="none" stroke="#171B24" stroke-width="3.3" stroke-linecap="round"/>
-		<circle cx="-13.75" cy="-1.2" r="11" fill="url(#meri-lens)" stroke="#222835" stroke-width="2.55"/>
-		<circle cx="13.75" cy="-1.2" r="11" fill="url(#meri-lens)" stroke="#222835" stroke-width="2.55"/>
-		<path d="M -2.75 -1.8 Q 0 -4.8 2.75 -1.8" fill="none" stroke="#222835" stroke-width="2.5" stroke-linecap="round"/>
+	<rect x="4" y="4" width="112" height="112" rx="27" ry="27" fill="url(#meri-slate-bg)"/>
+	<g clip-path="url(#meri-squircle-clip)">
+		<circle cx="34" cy="94.5" r="79.5" fill="#000000" opacity="0.45"/>
+		<circle cx="33.5" cy="95.7" r="80.6" fill="url(#meri-rim-glow)"/>
+		<circle cx="33" cy="97" r="79.5" fill="url(#meri-clay-dome)"/>
+		<circle cx="33" cy="97" r="79.5" fill="url(#meri-cheek-shade)"/>
+		<g transform="translate(55.5, 65.5) rotate(-32)">
+			<rect x="-6.9" y="-14.4" width="13.8" height="28.8" rx="6.9" ry="6.9" fill="url(#meri-eye-dark)" stroke="#FFFFFF" stroke-opacity="0.15" stroke-width="0.75"/>
+		</g>
+		<g transform="translate(78.5, 53.0) rotate(-30)">
+			<rect x="-5.0" y="-11.4" width="10.0" height="22.8" rx="5.0" ry="5.0" fill="url(#meri-eye-dark)" stroke="#FFFFFF" stroke-opacity="0.15" stroke-width="0.75"/>
+		</g>
 	</g>
+	<rect x="4" y="4" width="112" height="112" rx="27" ry="27" fill="none" stroke="url(#meri-squircle-border)" stroke-width="1.4"/>
 </svg>
 `;
 
@@ -93,7 +81,6 @@ class IconGen {
 	static void Main(string[] args) {
 		string icoPath = args[0];
 		string previewPngPath = args.Length > 1 ? args[1] : null;
-		string curlyData = ${JSON.stringify(curlyPath)};
 		int[] sizes = new[] { 16, 24, 32, 48, 64, 128, 256 };
 		var pngFrames = new List<byte[]>();
 
@@ -103,53 +90,73 @@ class IconGen {
 			using (var dc = visual.RenderOpen()) {
 				dc.PushTransform(new ScaleTransform(s, s));
 
-				var bgBrush = new LinearGradientBrush(
-					(Color)ColorConverter.ConvertFromString("#241942"),
-					(Color)ColorConverter.ConvertFromString("#0D0A18"),
+				var squircleGeo = new RectangleGeometry(new Rect(4, 4, 112, 112), 27, 27);
+
+				var bg = new LinearGradientBrush(
+					(Color)ColorConverter.ConvertFromString("#2C2C31"),
+					(Color)ColorConverter.ConvertFromString("#131317"),
+					new Point(0.15, 0), new Point(0.85, 1));
+				dc.DrawGeometry(bg, null, squircleGeo);
+
+				dc.PushClip(squircleGeo);
+
+				var shadowGeo = new EllipseGeometry(new Point(34.0, 94.5), 79.5, 79.5);
+				dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(115, 0, 0, 0)), null, shadowGeo);
+
+				var rimGeo = new EllipseGeometry(new Point(33.5, 95.7), 80.6, 80.6);
+				var rimBrush = new LinearGradientBrush(
+					(Color)ColorConverter.ConvertFromString("#F6F0FF"),
+					(Color)ColorConverter.ConvertFromString("#A882F5"),
+					new Point(0.15, 0.05), new Point(0.95, 0.85));
+				dc.DrawGeometry(rimBrush, null, rimGeo);
+
+				var bodyGeo = new EllipseGeometry(new Point(33.0, 97.0), 79.5, 79.5);
+				var clayGrad = new LinearGradientBrush();
+				clayGrad.StartPoint = new Point(0.28, 0.08);
+				clayGrad.EndPoint = new Point(0.84, 0.94);
+				clayGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#DEC8FF"), 0.0));
+				clayGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#A070F2"), 0.35));
+				clayGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#6D3DC6"), 0.72));
+				clayGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#421D82"), 1.0));
+				dc.DrawGeometry(clayGrad, null, bodyGeo);
+
+				var cheekShade = new RadialGradientBrush {
+					Center = new Point(0.82, 0.82),
+					GradientOrigin = new Point(0.82, 0.82),
+					RadiusX = 0.6, RadiusY = 0.6,
+					GradientStops = new GradientStopCollection {
+						new GradientStop(Color.FromArgb(68, 22, 8, 48), 0.0),
+						new GradientStop(Color.FromArgb(0, 22, 8, 48), 1.0)
+					}
+				};
+				dc.DrawGeometry(cheekShade, null, bodyGeo);
+
+				var eyeGrad = new LinearGradientBrush(
+					(Color)ColorConverter.ConvertFromString("#24242B"),
+					(Color)ColorConverter.ConvertFromString("#0B0B0F"),
 					new Point(0, 0), new Point(1, 1));
-				var ringBrush = new LinearGradientBrush(
-					Color.FromArgb(190, 196, 168, 255),
-					Color.FromArgb(95, 111, 71, 189),
-					new Point(0, 0), new Point(1, 1));
-				dc.DrawRoundedRectangle(bgBrush, new Pen(ringBrush, 2.5), new Rect(4, 4, 112, 112), 28, 28);
+				var eyeBevelPen = new Pen(new SolidColorBrush(Color.FromArgb(38, 255, 255, 255)), 0.75);
 
-				var bodyBrush = new LinearGradientBrush();
-				bodyBrush.StartPoint = new Point(0.88, 0.1);
-				bodyBrush.EndPoint = new Point(0.12, 0.92);
-				bodyBrush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#C3A3FF"), 0.0));
-				bodyBrush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#8B5FD6"), 0.48));
-				bodyBrush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#4F2E94"), 1.0));
-				dc.DrawGeometry(bodyBrush, null, Geometry.Parse(curlyData));
-
-				dc.PushTransform(new TranslateTransform(60, 58.5));
-				dc.PushTransform(new ScaleTransform(0.88, 0.88));
-
-				var ink = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#171B24"));
-				var frameBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#222835"));
-				var lensBrush = new LinearGradientBrush(
-					Color.FromArgb(72, 255, 255, 255),
-					Color.FromArgb(40, 255, 255, 255),
-					new Point(0, 0), new Point(1, 1));
-
-				dc.DrawRoundedRectangle(ink, null, new Rect(-17.35, -6.8, 7.2, 13.6), 3.6, 3.6);
-				dc.DrawRoundedRectangle(ink, null, new Rect(10.15, -6.8, 7.2, 13.6), 3.6, 3.6);
-
-				var whiteHl = new SolidColorBrush(Color.FromArgb(135, 255, 255, 255));
-				dc.DrawEllipse(whiteHl, null, new Point(-12.6, -3), 1.3, 2.1);
-				dc.DrawEllipse(whiteHl, null, new Point(14.9, -3), 1.3, 2.1);
-
-				var smilePen = new Pen(ink, 3.3) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-				dc.DrawGeometry(null, smilePen, Geometry.Parse("M -6.5 12.5 Q 0 18.2 6.5 12.5"));
-
-				var glassesPen = new Pen(frameBrush, 2.55);
-				dc.DrawEllipse(lensBrush, glassesPen, new Point(-13.75, -1.2), 11, 11);
-				dc.DrawEllipse(lensBrush, glassesPen, new Point(13.75, -1.2), 11, 11);
-
-				var bridgePen = new Pen(frameBrush, 2.5) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-				dc.DrawGeometry(null, bridgePen, Geometry.Parse("M -2.75 -1.8 Q 0 -4.8 2.75 -1.8"));
-
+				dc.PushTransform(new TranslateTransform(55.5, 65.5));
+				dc.PushTransform(new RotateTransform(-32));
+				dc.DrawRoundedRectangle(eyeGrad, eyeBevelPen, new Rect(-6.9, -14.4, 13.8, 28.8), 6.9, 6.9);
 				dc.Pop();
 				dc.Pop();
+
+				dc.PushTransform(new TranslateTransform(78.5, 53.0));
+				dc.PushTransform(new RotateTransform(-30));
+				dc.DrawRoundedRectangle(eyeGrad, eyeBevelPen, new Rect(-5.0, -11.4, 10.0, 22.8), 5.0, 5.0);
+				dc.Pop();
+				dc.Pop();
+
+				dc.Pop(); // pop squircle clip
+
+				var borderPen = new Pen(new LinearGradientBrush(
+					Color.FromArgb(140, 255, 255, 255),
+					Color.FromArgb(65, 167, 139, 250),
+					new Point(0, 0), new Point(1, 1)), 1.4);
+				dc.DrawGeometry(null, borderPen, squircleGeo);
+
 				dc.Pop();
 			}
 
