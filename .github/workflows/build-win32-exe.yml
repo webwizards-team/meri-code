@@ -114,15 +114,37 @@ jobs:
           node build/graphite/package-windows.mjs artifacts/MeriCode-win32-x64 --release
           if ($LASTEXITCODE -ne 0) { throw "Portable packaging failed" }
 
-          # Smoke-check native bindings & CLI bootstrap before packaging archives
-          $sqliteNode = Get-ChildItem "artifacts/MeriCode-win32-x64/resources/app/node_modules" -Recurse -Filter "vscode-sqlite3.node" -ErrorAction SilentlyContinue | Select-Object -First 1
-          $policyNode = Get-ChildItem "artifacts/MeriCode-win32-x64/resources/app/node_modules" -Recurse -Filter "vscode-policy-watcher.node" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $sqliteNode) { throw "Missing compiled vscode-sqlite3.node in packaged app" }
-          if (-not $policyNode) { throw "Missing compiled vscode-policy-watcher.node in packaged app" }
-          $env:ELECTRON_ENABLE_LOGGING = '1'
-          & "artifacts/MeriCode-win32-x64/Meri Code.exe" --version --user-data-dir "artifacts/.smoke-user-data"
-          if ($LASTEXITCODE -ne 0) { throw "Packaged Meri Code.exe failed --version check ($LASTEXITCODE)" }
-          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "artifacts/.smoke-user-data"
+          # Smoke-check ASAR archive, unpacked native/wasm binaries, CLI bootstrap, and native ABI loading
+          $asarFile = "artifacts/MeriCode-win32-x64/resources/app/node_modules.asar"
+          $unpackedDir = "artifacts/MeriCode-win32-x64/resources/app/node_modules.asar.unpacked"
+          if (-not (Test-Path $asarFile)) { throw "Missing node_modules.asar in packaged app" }
+          $sqliteNode = Get-ChildItem $unpackedDir -Recurse -Filter "vscode-sqlite3.node" -ErrorAction SilentlyContinue | Select-Object -First 1
+          $policyNode = Get-ChildItem $unpackedDir -Recurse -Filter "vscode-policy-watcher.node" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $sqliteNode) { throw "Missing compiled vscode-sqlite3.node in node_modules.asar.unpacked" }
+          if (-not $policyNode) { throw "Missing compiled vscode-policy-watcher.node in node_modules.asar.unpacked" }
+          if (-not (Test-Path "$unpackedDir/@vscode/tree-sitter-wasm/wasm/tree-sitter.wasm")) { throw "Missing tree-sitter.wasm in node_modules.asar.unpacked" }
+
+          $exePath = (Resolve-Path "artifacts/MeriCode-win32-x64/Meri Code.exe").Path
+          $cliJsPath = (Resolve-Path "artifacts/MeriCode-win32-x64/resources/app/out/cli.js").Path
+          $smokeOut = Join-Path (Resolve-Path "artifacts").Path ".smoke-out.txt"
+          $smokeErr = Join-Path (Resolve-Path "artifacts").Path ".smoke-err.txt"
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          try {
+            $p = Start-Process -FilePath $exePath -ArgumentList "`"$cliJsPath`"", "--version" -Wait -PassThru -NoNewWindow -RedirectStandardOutput $smokeOut -RedirectStandardError $smokeErr
+            $outText = Get-Content $smokeOut -Raw -ErrorAction SilentlyContinue
+            $errText = Get-Content $smokeErr -Raw -ErrorAction SilentlyContinue
+            if ($p.ExitCode -ne 0) { throw "Packaged CLI --version failed ($($p.ExitCode)): $outText $errText" }
+            Write-Host "CLI --version: $outText"
+
+            $p2 = Start-Process -FilePath $exePath -ArgumentList "-e", "require(process.argv[1]);console.log('native-abi-ok')", "`"$($sqliteNode.FullName)`"" -Wait -PassThru -NoNewWindow -RedirectStandardOutput $smokeOut -RedirectStandardError $smokeErr
+            $outText2 = Get-Content $smokeOut -Raw -ErrorAction SilentlyContinue
+            $errText2 = Get-Content $smokeErr -Raw -ErrorAction SilentlyContinue
+            if ($p2.ExitCode -ne 0) { throw "Native sqlite3.node failed to load in Meri Code.exe ($($p2.ExitCode)): $outText2 $errText2" }
+            Write-Host "Native smoke check: $outText2"
+          } finally {
+            Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+            Remove-Item -ErrorAction SilentlyContinue $smokeOut, $smokeErr
+          }
 
           Compress-Archive -Path artifacts/MeriCode-win32-x64/* -DestinationPath artifacts/dist/MeriCode-win32-x64-portable.zip -CompressionLevel Optimal
 

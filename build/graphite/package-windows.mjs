@@ -109,7 +109,7 @@ for (const dependency of dependencies.values()) {
 			if (relative.split('/').some(segment => ['node_modules', '.git', '.github', 'test', 'tests', 'examples', 'example'].includes(segment))) { return false; }
 			if (/\.(map|tsbuildinfo|cc|cpp|h|gyp|pdb|obj)$/.test(relative)) { return false; }
 			if (/\.(ts|mts|cts)$/.test(relative)) { return false; }
-			if (/(?:^|\/)(?:darwin|linux)(?:[-/]|$)|prebuilds\/win32-(?:arm64|ia32)/.test(relative)) { return false; }
+			if (/(?:^|\/)(?:darwin|linux)(?:[-/]|$)|(?:prebuilds|bin|third_party\/conpty\/[^/]+)\/win(?:32|10)-(?:arm64|ia32)/.test(relative)) { return false; }
 			return true;
 		},
 	});
@@ -141,11 +141,49 @@ if (nativeSource) {
 	}
 }
 
+const appNodeModules = path.join(app, 'node_modules');
+const nodeModulesAsar = path.join(app, 'node_modules.asar');
+const asarRequire = createRequire(import.meta.url);
+const asarPkg = asarRequire('asar');
+const unpackDir = '{' + [
+	'@vscode/ripgrep-universal/bin',
+	'@vscode\\ripgrep-universal\\bin',
+	'@microsoft/copilot-sdk-*',
+	'@microsoft\\copilot-sdk-*',
+	'@devcontainers/cli',
+	'@devcontainers\\cli',
+	'node-pty',
+	'@vscode/vsce-sign/bin',
+	'@vscode\\vsce-sign\\bin',
+].join(',') + '}';
+await asarPkg.createPackageWithOptions(appNodeModules, nodeModulesAsar, {
+	unpack: '{*.node,*.wasm,*.dll,*.exe}',
+	unpackDir,
+});
+
+// Keep packages invoked by standalone Node subprocesses outside node_modules.asar
+const duplicatePackages = ['vsda', '@vscode/sandbox-runtime', '@pondwader/socks5-server', 'shell-quote', 'zod'];
+const keptNodeModules = path.join(app, 'node_modules.__keep');
+for (const pkg of duplicatePackages) {
+	const srcPkg = path.join(appNodeModules, pkg);
+	if (fs.existsSync(srcPkg)) {
+		const dstPkg = path.join(keptNodeModules, pkg);
+		await fs.promises.mkdir(path.dirname(dstPkg), { recursive: true });
+		await fs.promises.cp(srcPkg, dstPkg, { recursive: true });
+	}
+}
+await fs.promises.rm(appNodeModules, { recursive: true, force: true });
+if (fs.existsSync(keptNodeModules)) {
+	await fs.promises.rename(keptNodeModules, appNodeModules);
+} else {
+	await fs.promises.mkdir(appNodeModules, { recursive: true });
+}
+
 if (isPortable) {
 	const data = path.join(destination, 'data');
 	await fs.promises.mkdir(path.join(data, 'user-data', 'User'), { recursive: true });
 	await fs.promises.mkdir(path.join(data, 'extensions'), { recursive: true });
 	await fs.promises.writeFile(path.join(data, 'user-data', 'User', 'settings.json'), JSON.stringify({ 'telemetry.telemetryLevel': 'off' }, null, '\t'));
 }
-await fs.promises.writeFile(path.join(destination, 'BUILD-INFO.json'), JSON.stringify({ version: packageJSON.version, electron: electronVersion, built: product.date, commit: product.commit, portable: isPortable, nativeSource: nativeSource ? 'VS Code 1.149.0-insider d7885d3da4a36d9ce6e51a1ee2d4710883450396 (matching package versions only)' : 'local', nativeCopies }, null, '\t'));
+await fs.promises.writeFile(path.join(destination, 'BUILD-INFO.json'), JSON.stringify({ version: packageJSON.version, electron: electronVersion, built: product.date, commit: product.commit, portable: isPortable, asar: true, nativeSource: nativeSource ? 'VS Code 1.149.0-insider d7885d3da4a36d9ce6e51a1ee2d4710883450396 (matching package versions only)' : 'local', nativeCopies }, null, '\t'));
 console.log(JSON.stringify({ executable: path.join(destination, 'Meri Code.exe'), dependencies: copied, nativeCopies: nativeCopies.length }));
