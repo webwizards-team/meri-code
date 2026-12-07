@@ -7,53 +7,83 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
+interface CloudCircle {
+	readonly cx: number;
+	readonly cy: number;
+	readonly r: number;
+}
+
 const root = path.resolve(import.meta.dirname, '../..');
 const previewPngArg = process.argv[2];
 
-// Grok-style asymmetric close-up 3D sculpted Meri dome inside an obsidian squircle (120x120 viewBox)
+function getCloudCircles(cx: number, cy: number, coreR: number, lobes: number, puffR: number, twist: number): CloudCircle[] {
+	const circles: CloudCircle[] = [{ cx, cy, r: coreR }];
+	const ringR = coreR * 0.86;
+	for (let i = 0; i < lobes; i++) {
+		const a = (i / lobes) * Math.PI * 2 + twist;
+		circles.push({
+			cx: +(cx + Math.cos(a) * ringR).toFixed(2),
+			cy: +(cy + Math.sin(a) * ringR).toFixed(2),
+			r: puffR,
+		});
+	}
+	return circles;
+}
+
+const shadowCircles = getCloudCircles(39.6, 87.2, 61.1, 14, 16.2, -0.10);
+const rimCircles = getCloudCircles(39.3, 88.4, 61.1, 14, 16.2, -0.10);
+const bodyCircles = getCloudCircles(39.0, 90.0, 60.5, 14, 16.0, -0.10);
+
+const toSvgCircles = (circles: readonly CloudCircle[]): string =>
+	circles.map(c => `<circle cx="${c.cx}" cy="${c.cy}" r="${c.r}"/>`).join('');
+
+// Grok-style close-up peek inside dark squircle, featuring Meri's puffy curls, round glasses, and smile
 const svgContent = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
 	<defs>
 		<clipPath id="meri-squircle-clip">
 			<rect x="4" y="4" width="112" height="112" rx="27" ry="27"/>
 		</clipPath>
-		<linearGradient id="meri-slate-bg" x1="0.15" y1="0" x2="0.85" y2="1">
-			<stop offset="0%" stop-color="#2C2C31"/>
+		<linearGradient id="meri-slate-bg" x1="20" y1="4" x2="100" y2="116" gradientUnits="userSpaceOnUse">
+			<stop offset="0%" stop-color="#2B2B31"/>
 			<stop offset="100%" stop-color="#131317"/>
 		</linearGradient>
-		<linearGradient id="meri-rim-glow" x1="0.15" y1="0.05" x2="0.95" y2="0.85">
-			<stop offset="0%" stop-color="#F6F0FF"/>
-			<stop offset="100%" stop-color="#A882F5"/>
+		<linearGradient id="meri-rim-glow" x1="18" y1="22" x2="105" y2="110" gradientUnits="userSpaceOnUse">
+			<stop offset="0%" stop-color="#F6EFFF"/>
+			<stop offset="100%" stop-color="#B48DFC"/>
 		</linearGradient>
-		<linearGradient id="meri-clay-dome" x1="0.28" y1="0.08" x2="0.84" y2="0.94">
-			<stop offset="0%" stop-color="#DEC8FF"/>
-			<stop offset="35%" stop-color="#A070F2"/>
-			<stop offset="72%" stop-color="#6D3DC6"/>
-			<stop offset="100%" stop-color="#421D82"/>
+		<linearGradient id="meri-clay-dome" x1="16" y1="26" x2="96" y2="114" gradientUnits="userSpaceOnUse">
+			<stop offset="0%" stop-color="#DFCAFF"/>
+			<stop offset="36%" stop-color="#A070F2"/>
+			<stop offset="72%" stop-color="#7140C8"/>
+			<stop offset="100%" stop-color="#451E87"/>
 		</linearGradient>
-		<radialGradient id="meri-cheek-shade" cx="0.82" cy="0.82" r="0.6">
-			<stop offset="0%" stop-color="#160830" stop-opacity="0.27"/>
-			<stop offset="100%" stop-color="#160830" stop-opacity="0"/>
-		</radialGradient>
-		<linearGradient id="meri-eye-dark" x1="0" y1="0" x2="1" y2="1">
-			<stop offset="0%" stop-color="#24242B"/>
-			<stop offset="100%" stop-color="#0B0B0F"/>
+		<linearGradient id="meri-lens-tint" x1="0" y1="0" x2="1" y2="1">
+			<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.25"/>
+			<stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.08"/>
 		</linearGradient>
 		<linearGradient id="meri-squircle-border" x1="0" y1="0" x2="1" y2="1">
 			<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.55"/>
-			<stop offset="100%" stop-color="#A78BFA" stop-opacity="0.26"/>
+			<stop offset="100%" stop-color="#A78BFA" stop-opacity="0.28"/>
 		</linearGradient>
 	</defs>
 	<rect x="4" y="4" width="112" height="112" rx="27" ry="27" fill="url(#meri-slate-bg)"/>
 	<g clip-path="url(#meri-squircle-clip)">
-		<circle cx="34" cy="94.5" r="79.5" fill="#000000" opacity="0.45"/>
-		<circle cx="33.5" cy="95.7" r="80.6" fill="url(#meri-rim-glow)"/>
-		<circle cx="33" cy="97" r="79.5" fill="url(#meri-clay-dome)"/>
-		<circle cx="33" cy="97" r="79.5" fill="url(#meri-cheek-shade)"/>
-		<g transform="translate(55.5, 65.5) rotate(-32)">
-			<rect x="-6.9" y="-14.4" width="13.8" height="28.8" rx="6.9" ry="6.9" fill="url(#meri-eye-dark)" stroke="#FFFFFF" stroke-opacity="0.15" stroke-width="0.75"/>
-		</g>
-		<g transform="translate(78.5, 53.0) rotate(-30)">
-			<rect x="-5.0" y="-11.4" width="10.0" height="22.8" rx="5.0" ry="5.0" fill="url(#meri-eye-dark)" stroke="#FFFFFF" stroke-opacity="0.15" stroke-width="0.75"/>
+		<g fill="#000000" opacity="0.45">${toSvgCircles(shadowCircles)}</g>
+		<g fill="url(#meri-rim-glow)">${toSvgCircles(rimCircles)}</g>
+		<g fill="url(#meri-clay-dome)">${toSvgCircles(bodyCircles)}</g>
+		<g transform="translate(59, 66.5) rotate(-15)">
+			<circle cx="-15.5" cy="-1.5" r="12.6" fill="url(#meri-lens-tint)"/>
+			<circle cx="15.5" cy="-1.5" r="12.6" fill="url(#meri-lens-tint)"/>
+			<rect x="-19.8" y="-8.8" width="8.6" height="15.8" rx="4.3" fill="#151822"/>
+			<rect x="11.2" y="-8.8" width="8.6" height="15.8" rx="4.3" fill="#151822"/>
+			<ellipse cx="-14.0" cy="-4.4" rx="1.35" ry="2.3" fill="#FFFFFF" opacity="0.55"/>
+			<ellipse cx="17.0" cy="-4.4" rx="1.35" ry="2.3" fill="#FFFFFF" opacity="0.55"/>
+			<path d="M -7.5 14.2 Q 0 20.6 7.5 14.2" fill="none" stroke="#151822" stroke-width="3.6" stroke-linecap="round"/>
+			<circle cx="-15.5" cy="-1.5" r="12.6" fill="none" stroke="#1D212E" stroke-width="3.1"/>
+			<circle cx="15.5" cy="-1.5" r="12.6" fill="none" stroke="#1D212E" stroke-width="3.1"/>
+			<circle cx="-15.5" cy="-1.5" r="10.9" fill="none" stroke="#FFFFFF" stroke-width="0.75" opacity="0.3"/>
+			<circle cx="15.5" cy="-1.5" r="10.9" fill="none" stroke="#FFFFFF" stroke-width="0.75" opacity="0.3"/>
+			<path d="M -2.9 -2.2 Q 0 -5.6 2.9 -2.2" fill="none" stroke="#1D212E" stroke-width="3.0" stroke-linecap="round"/>
 		</g>
 	</g>
 	<rect x="4" y="4" width="112" height="112" rx="27" ry="27" fill="none" stroke="url(#meri-squircle-border)" stroke-width="1.4"/>
@@ -63,6 +93,14 @@ const svgContent = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120
 const svgPath = path.join(root, 'src', 'vs', 'workbench', 'browser', 'media', 'code-icon.svg');
 fs.writeFileSync(svgPath, svgContent, 'utf8');
 console.log(`Wrote ${svgPath}`);
+
+function toCombinedGeoCSharp(varName: string, circles: readonly CloudCircle[]): string {
+	const lines = [`var ${varName} = new GeometryGroup { FillRule = FillRule.Nonzero };`];
+	for (const c of circles) {
+		lines.push(`${varName}.Children.Add(new EllipseGeometry(new Point(${c.cx}, ${c.cy}), ${c.r}, ${c.r}));`);
+	}
+	return lines.join('\n\t\t\t\t');
+}
 
 const tempDir = path.join(root, '.build', 'icon-gen');
 fs.rmSync(tempDir, { recursive: true, force: true });
@@ -93,67 +131,85 @@ class IconGen {
 				var squircleGeo = new RectangleGeometry(new Rect(4, 4, 112, 112), 27, 27);
 
 				var bg = new LinearGradientBrush(
-					(Color)ColorConverter.ConvertFromString("#2C2C31"),
+					(Color)ColorConverter.ConvertFromString("#2B2B31"),
 					(Color)ColorConverter.ConvertFromString("#131317"),
 					new Point(0.15, 0), new Point(0.85, 1));
 				dc.DrawGeometry(bg, null, squircleGeo);
 
 				dc.PushClip(squircleGeo);
 
-				var shadowGeo = new EllipseGeometry(new Point(34.0, 94.5), 79.5, 79.5);
+				${toCombinedGeoCSharp('shadowGeo', shadowCircles)}
 				dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(115, 0, 0, 0)), null, shadowGeo);
 
-				var rimGeo = new EllipseGeometry(new Point(33.5, 95.7), 80.6, 80.6);
+				${toCombinedGeoCSharp('rimGeo', rimCircles)}
 				var rimBrush = new LinearGradientBrush(
-					(Color)ColorConverter.ConvertFromString("#F6F0FF"),
-					(Color)ColorConverter.ConvertFromString("#A882F5"),
-					new Point(0.15, 0.05), new Point(0.95, 0.85));
+					(Color)ColorConverter.ConvertFromString("#F6EFFF"),
+					(Color)ColorConverter.ConvertFromString("#B48DFC"),
+					new Point(0.15, 0.05), new Point(0.92, 0.88));
 				dc.DrawGeometry(rimBrush, null, rimGeo);
 
-				var bodyGeo = new EllipseGeometry(new Point(33.0, 97.0), 79.5, 79.5);
+				${toCombinedGeoCSharp('bodyGeo', bodyCircles)}
 				var clayGrad = new LinearGradientBrush();
-				clayGrad.StartPoint = new Point(0.28, 0.08);
-				clayGrad.EndPoint = new Point(0.84, 0.94);
-				clayGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#DEC8FF"), 0.0));
-				clayGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#A070F2"), 0.35));
-				clayGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#6D3DC6"), 0.72));
-				clayGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#421D82"), 1.0));
+				clayGrad.StartPoint = new Point(0.25, 0.08);
+				clayGrad.EndPoint = new Point(0.85, 0.94);
+				clayGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#DFCAFF"), 0.0));
+				clayGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#A070F2"), 0.36));
+				clayGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#7140C8"), 0.72));
+				clayGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#451E87"), 1.0));
 				dc.DrawGeometry(clayGrad, null, bodyGeo);
 
 				var cheekShade = new RadialGradientBrush {
-					Center = new Point(0.82, 0.82),
-					GradientOrigin = new Point(0.82, 0.82),
-					RadiusX = 0.6, RadiusY = 0.6,
+					Center = new Point(0.85, 0.85),
+					GradientOrigin = new Point(0.85, 0.85),
+					RadiusX = 0.65, RadiusY = 0.65,
 					GradientStops = new GradientStopCollection {
-						new GradientStop(Color.FromArgb(68, 22, 8, 48), 0.0),
-						new GradientStop(Color.FromArgb(0, 22, 8, 48), 1.0)
+						new GradientStop(Color.FromArgb(65, 20, 6, 46), 0.0),
+						new GradientStop(Color.FromArgb(0, 20, 6, 46), 1.0)
 					}
 				};
 				dc.DrawGeometry(cheekShade, null, bodyGeo);
 
-				var eyeGrad = new LinearGradientBrush(
-					(Color)ColorConverter.ConvertFromString("#24242B"),
-					(Color)ColorConverter.ConvertFromString("#0B0B0F"),
+				dc.PushTransform(new TranslateTransform(59, 66.5));
+				dc.PushTransform(new RotateTransform(-15));
+
+				var ink = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#151822"));
+				var frameBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1D212E"));
+				var lensGrad = new LinearGradientBrush(
+					Color.FromArgb(65, 255, 255, 255),
+					Color.FromArgb(20, 255, 255, 255),
 					new Point(0, 0), new Point(1, 1));
-				var eyeBevelPen = new Pen(new SolidColorBrush(Color.FromArgb(38, 255, 255, 255)), 0.75);
 
-				dc.PushTransform(new TranslateTransform(55.5, 65.5));
-				dc.PushTransform(new RotateTransform(-32));
-				dc.DrawRoundedRectangle(eyeGrad, eyeBevelPen, new Rect(-6.9, -14.4, 13.8, 28.8), 6.9, 6.9);
-				dc.Pop();
-				dc.Pop();
+				dc.DrawEllipse(lensGrad, null, new Point(-15.5, -1.5), 12.6, 12.6);
+				dc.DrawEllipse(lensGrad, null, new Point(15.5, -1.5), 12.6, 12.6);
 
-				dc.PushTransform(new TranslateTransform(78.5, 53.0));
-				dc.PushTransform(new RotateTransform(-30));
-				dc.DrawRoundedRectangle(eyeGrad, eyeBevelPen, new Rect(-5.0, -11.4, 10.0, 22.8), 5.0, 5.0);
-				dc.Pop();
-				dc.Pop();
+				dc.DrawRoundedRectangle(ink, null, new Rect(-19.8, -8.8, 8.6, 15.8), 4.3, 4.3);
+				dc.DrawRoundedRectangle(ink, null, new Rect(11.2, -8.8, 8.6, 15.8), 4.3, 4.3);
 
+				var shine = new SolidColorBrush(Color.FromArgb(140, 255, 255, 255));
+				dc.DrawEllipse(shine, null, new Point(-14.0, -4.4), 1.35, 2.3);
+				dc.DrawEllipse(shine, null, new Point(17.0, -4.4), 1.35, 2.3);
+
+				var smilePen = new Pen(ink, 3.6) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+				dc.DrawGeometry(null, smilePen, Geometry.Parse("M -7.5 14.2 Q 0 20.6 7.5 14.2"));
+
+				var glassPen = new Pen(frameBrush, 3.1);
+				dc.DrawEllipse(null, glassPen, new Point(-15.5, -1.5), 12.6, 12.6);
+				dc.DrawEllipse(null, glassPen, new Point(15.5, -1.5), 12.6, 12.6);
+
+				var innerGlassPen = new Pen(new SolidColorBrush(Color.FromArgb(75, 255, 255, 255)), 0.75);
+				dc.DrawEllipse(null, innerGlassPen, new Point(-15.5, -1.5), 10.9, 10.9);
+				dc.DrawEllipse(null, innerGlassPen, new Point(15.5, -1.5), 10.9, 10.9);
+
+				var bridgePen = new Pen(frameBrush, 3.0) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+				dc.DrawGeometry(null, bridgePen, Geometry.Parse("M -2.9 -2.2 Q 0 -5.6 2.9 -2.2"));
+
+				dc.Pop();
+				dc.Pop();
 				dc.Pop(); // pop squircle clip
 
 				var borderPen = new Pen(new LinearGradientBrush(
-					Color.FromArgb(140, 255, 255, 255),
-					Color.FromArgb(65, 167, 139, 250),
+					Color.FromArgb(145, 255, 255, 255),
+					Color.FromArgb(70, 167, 139, 250),
 					new Point(0, 0), new Point(1, 1)), 1.4);
 				dc.DrawGeometry(null, borderPen, squircleGeo);
 
