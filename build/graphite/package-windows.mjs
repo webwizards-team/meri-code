@@ -108,7 +108,7 @@ for (const dependency of dependencies.values()) {
 			if (!relative) { return true; }
 			if (relative.split('/').some(segment => ['node_modules', '.git', '.github', 'test', 'tests', 'examples', 'example'].includes(segment))) { return false; }
 			if (/\.(map|tsbuildinfo|cc|cpp|h|gyp|pdb|obj)$/.test(relative)) { return false; }
-			if (/\.(ts|mts|cts)$/.test(relative) && !/\.d\.(ts|mts|cts)$/.test(relative)) { return false; }
+			if (/\.(ts|mts|cts)$/.test(relative)) { return false; }
 			if (/(?:^|\/)(?:darwin|linux)(?:[-/]|$)|prebuilds\/win32-(?:arm64|ia32)/.test(relative)) { return false; }
 			return true;
 		},

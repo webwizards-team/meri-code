@@ -100,7 +100,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           pnpm run build-fast-extensions
           if ($LASTEXITCODE -ne 0) { throw "build-fast-extensions failed" }
-          pnpm run compile-copilot
+          pnpm -C extensions/copilot exec node .esbuild.mts --shipped-bundles-only
           if ($LASTEXITCODE -ne 0) { throw "compile-copilot failed" }
           node build/next/index.ts bundle --out .build/graphite-packaged-out --minify --nls --target desktop
           if ($LASTEXITCODE -ne 0) { throw "desktop bundle failed" }
@@ -113,9 +113,6 @@ jobs:
 
           node build/graphite/package-windows.mjs artifacts/MeriCode-win32-x64 --release
           if ($LASTEXITCODE -ne 0) { throw "Portable packaging failed" }
-
-          node build/graphite/package-windows.mjs artifacts/MeriCode-win32-x64-install --release --no-portable
-          if ($LASTEXITCODE -ne 0) { throw "Installer staging packaging failed" }
 
           # Smoke-check native bindings & CLI bootstrap before packaging archives
           $sqliteNode = Get-ChildItem "artifacts/MeriCode-win32-x64/resources/app/node_modules" -Recurse -Filter "vscode-sqlite3.node" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -131,8 +128,17 @@ jobs:
 
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $iscc = node -e "const path=require('path'); console.log(path.join(path.dirname(path.dirname(require.resolve('innosetup'))), 'bin', 'ISCC.exe'));"
-          & $iscc "/DVersion=$version" "/DRepoDir=$PWD" "/DSourceDir=$PWD\artifacts\MeriCode-win32-x64-install" "/DOutputDir=$PWD\artifacts\dist" "build\graphite\meri-code-setup.iss"
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup ISCC.exe failed" }
+          $installSrc = "$(Split-Path -Qualifier $PWD)\_mci"
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $installSrc
+          try {
+            node build/graphite/package-windows.mjs "$installSrc" --release --no-portable
+            if ($LASTEXITCODE -ne 0) { throw "Installer staging packaging failed" }
+
+            & $iscc "/DVersion=$version" "/DRepoDir=$PWD" "/DSourceDir=$installSrc" "/DOutputDir=$PWD\artifacts\dist" "build\graphite\meri-code-setup.iss"
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup ISCC.exe failed ($LASTEXITCODE)" }
+          } finally {
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $installSrc
+          }
 
           Get-ChildItem artifacts/dist
 
