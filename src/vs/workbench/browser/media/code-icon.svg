@@ -1,1 +1,35 @@
-<svg id="Layer_1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><style>.st0{fill:#f6f6f6;fill-opacity:0}.st1{fill:#fff}.st2{fill:#167abf}</style><path class="st0" d="M1024 1024H0V0h1024v1024z"/><path class="st1" d="M1024 85.333v853.333H0V85.333h1024z"/><path class="st2" d="M0 85.333h298.667v853.333H0V85.333zm1024 0v853.333H384V85.333h640zm-554.667 160h341.333v-64H469.333v64zm341.334 533.334H469.333v64h341.333l.001-64zm128-149.334H597.333v64h341.333l.001-64zm0-149.333H597.333v64h341.333l.001-64zm0-149.333H597.333v64h341.333l.001-64z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+	<defs>
+		<linearGradient id="meri-badge-bg" x1="0" y1="0" x2="1" y2="1">
+			<stop offset="0%" stop-color="#241942"/>
+			<stop offset="55%" stop-color="#151026"/>
+			<stop offset="100%" stop-color="#0D0A18"/>
+		</linearGradient>
+		<linearGradient id="meri-badge-ring" x1="0" y1="0" x2="1" y2="1">
+			<stop offset="0%" stop-color="#C4A8FF" stop-opacity="0.72"/>
+			<stop offset="100%" stop-color="#6F47BD" stop-opacity="0.35"/>
+		</linearGradient>
+		<linearGradient id="meri-body" x1="0.88" y1="0.1" x2="0.12" y2="0.92">
+			<stop offset="0%" stop-color="#C3A3FF"/>
+			<stop offset="48%" stop-color="#8B5FD6"/>
+			<stop offset="100%" stop-color="#4F2E94"/>
+		</linearGradient>
+		<linearGradient id="meri-lens" x1="0" y1="0" x2="1" y2="1">
+			<stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
+			<stop offset="55%" stop-color="#ffffff" stop-opacity="0.04"/>
+			<stop offset="100%" stop-color="#ffffff" stop-opacity="0.16"/>
+		</linearGradient>
+	</defs>
+	<rect x="4" y="4" width="112" height="112" rx="28" fill="url(#meri-badge-bg)" stroke="url(#meri-badge-ring)" stroke-width="2.5"/>
+	<path d="M 92.66 60.00 Q 103.02 68.56 90.17 72.50 Q 94.68 83.18 83.74 83.74 Q 82.29 93.36 72.14 89.32 Q 68.33 101.86 60.00 92.68 Q 51.49 102.77 47.15 91.01 Q 37.32 93.94 37.57 82.43 Q 26.24 82.56 29.79 72.51 Q 17.38 68.48 26.44 60.00 Q 17.89 51.62 30.70 47.86 Q 26.56 37.66 36.87 36.87 Q 36.98 25.55 47.16 29.00 Q 51.45 17.00 60.00 28.29 Q 68.19 18.81 72.53 29.76 Q 82.26 26.68 83.72 36.28 Q 95.26 36.44 89.29 47.87 Q 102.89 51.47 92.75 60.00 Z" fill="url(#meri-body)"/>
+	<g transform="translate(60, 58.5) scale(0.88)">
+		<rect x="-17.35" y="-6.8" width="7.2" height="13.6" rx="3.6" fill="#171B24"/>
+		<rect x="10.15" y="-6.8" width="7.2" height="13.6" rx="3.6" fill="#171B24"/>
+		<ellipse cx="-12.6" cy="-3" rx="1.2" ry="2.1" fill="#ffffff" opacity="0.52" transform="rotate(-14 -12.6 -3)"/>
+		<ellipse cx="14.9" cy="-3" rx="1.2" ry="2.1" fill="#ffffff" opacity="0.52" transform="rotate(-14 14.9 -3)"/>
+		<path d="M -6.5 12.5 Q 0 18.2 6.5 12.5" fill="none" stroke="#171B24" stroke-width="3.3" stroke-linecap="round"/>
+		<circle cx="-13.75" cy="-1.2" r="11" fill="url(#meri-lens)" stroke="#222835" stroke-width="2.55"/>
+		<circle cx="13.75" cy="-1.2" r="11" fill="url(#meri-lens)" stroke="#222835" stroke-width="2.55"/>
+		<path d="M -2.75 -1.8 Q 0 -4.8 2.75 -1.8" fill="none" stroke="#222835" stroke-width="2.5" stroke-linecap="round"/>
+	</g>
+</svg>

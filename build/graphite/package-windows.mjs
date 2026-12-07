@@ -75,6 +75,10 @@ await fs.promises.writeFile(path.join(app, 'package.json'), JSON.stringify({ ...
 for (const file of ['LICENSE.txt', 'ThirdPartyNotices.txt']) { await fs.promises.copyFile(path.join(root, file), path.join(app, file)); }
 await fs.promises.cp(path.join(root, 'resources'), path.join(app, 'resources'), { recursive: true });
 await fs.promises.cp(path.join(root, 'src', 'vs', 'workbench', 'contrib', 'modernUI', 'browser', 'media', 'fonts'), path.join(app, 'resources', 'graphite-fonts'), { recursive: true });
+const binDir = path.join(destination, 'bin');
+await fs.promises.mkdir(binDir, { recursive: true });
+const cmdTemplate = fs.readFileSync(path.join(root, 'resources', 'win32', 'bin', 'code.cmd'), 'utf8');
+await fs.promises.writeFile(path.join(binDir, 'meri-code.cmd'), cmdTemplate.replaceAll('@@NAME@@', 'Meri Code'), 'utf8');
 
 const excludedExtensions = new Set(['vscode-api-tests', 'vscode-colorize-tests', 'vscode-colorize-perf-tests', 'vscode-test-resolver']);
 const extensions = fs.readdirSync(path.join(root, 'extensions'), { withFileTypes: true }).filter(entry => entry.isDirectory() && !excludedExtensions.has(entry.name) && fs.existsSync(path.join(root, 'extensions', entry.name, 'package.json'))).map(entry => path.join(root, 'extensions', entry.name));

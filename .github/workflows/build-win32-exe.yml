@@ -148,16 +148,23 @@ jobs:
 
           Compress-Archive -Path artifacts/MeriCode-win32-x64/* -DestinationPath artifacts/dist/MeriCode-win32-x64-portable.zip -CompressionLevel Optimal
 
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $iscc = node -e "const path=require('path'); console.log(path.join(path.dirname(path.dirname(require.resolve('innosetup'))), 'bin', 'ISCC.exe'));"
           $installSrc = "$(Split-Path -Qualifier $PWD)\_mci"
           Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $installSrc
           try {
             node build/graphite/package-windows.mjs "$installSrc" --release --no-portable
             if ($LASTEXITCODE -ne 0) { throw "Installer staging packaging failed" }
 
-            & $iscc "/DVersion=$version" "/DRepoDir=$PWD" "/DSourceDir=$installSrc" "/DOutputDir=$PWD\artifacts\dist" "build\graphite\meri-code-setup.iss"
-            if ($LASTEXITCODE -ne 0) { throw "Inno Setup ISCC.exe failed ($LASTEXITCODE)" }
+            node build/graphite/package-installer.ts "$installSrc" "artifacts/dist/MeriCodeSetup-x64.exe"
+            if ($LASTEXITCODE -ne 0) { throw "Custom Meri Code installer packaging failed" }
+
+            $smokeExtract = Join-Path $PWD "artifacts/.smoke-installer-extract"
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $smokeExtract
+            $sp = Start-Process -FilePath (Resolve-Path "artifacts/dist/MeriCodeSetup-x64.exe").Path -ArgumentList "--silent-extract-test", "`"$smokeExtract`"" -Wait -PassThru -NoNewWindow
+            if ($sp.ExitCode -ne 0) { throw "Installer self-extract smoke test failed ($($sp.ExitCode))" }
+            if (-not (Test-Path "$smokeExtract/Meri Code.exe")) { throw "Extracted Meri Code.exe missing" }
+            if (-not (Test-Path "$smokeExtract/Uninstall Meri Code.exe")) { throw "Extracted Uninstall Meri Code.exe missing" }
+            if (-not (Test-Path "$smokeExtract/bin/meri-code.cmd")) { throw "Extracted bin/meri-code.cmd missing" }
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $smokeExtract
           } finally {
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $installSrc
           }
