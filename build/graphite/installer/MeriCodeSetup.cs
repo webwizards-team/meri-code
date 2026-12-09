@@ -114,7 +114,6 @@ namespace MeriCodeSetup {
 	internal sealed class SetupWindow : Window {
 		private const string Magic = "MERIPKG1";
 		private const string UninstallRegPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\MeriCode";
-		private const string CurlySvgPath = "M 92.60 60.00 Q 103.48 68.70 90.06 72.46 Q 98.18 82.93 84.99 84.99 Q 90.30 96.48 74.16 94.18 Q 75.56 105.62 60.00 92.66 Q 58.13 107.01 48.03 93.41 Q 43.39 104.90 34.47 84.47 Q 25.00 94.28 27.99 74.47 Q 15.86 78.68 27.67 60.00 Q 16.52 51.30 27.14 46.39 Q 19.63 35.15 35.53 35.53 Q 33.43 21.84 46.46 27.31 Q 44.44 14.38 60.00 24.45 Q 61.87 12.99 73.84 26.59 Q 76.61 15.10 86.26 35.84 Q 95.00 25.72 95.21 45.42 Q 104.14 41.32 92.60 60.00 Z";
 
 		private readonly string _appVersion;
 		private readonly bool _uninstallMode;
@@ -293,11 +292,30 @@ namespace MeriCodeSetup {
 			}
 		}
 
+		private static bool ShouldAutoLaunchUninstall() {
+			try {
+				string exePath = Assembly.GetExecutingAssembly().Location;
+				string exeName = System.IO.Path.GetFileName(exePath) ?? string.Empty;
+				if (exeName.IndexOf("uninstall", StringComparison.OrdinalIgnoreCase) >= 0) {
+					return true;
+				}
+				string exeDir = System.IO.Path.GetDirectoryName(exePath) ?? string.Empty;
+				if (!string.IsNullOrEmpty(exeDir) && File.Exists(System.IO.Path.Combine(exeDir, "Meri Code.exe"))) {
+					return true;
+				}
+			} catch {
+			}
+			return false;
+		}
+
 		public SetupWindow(bool uninstallMode, bool previewMode, string previewPage, string snapshotDir) {
-			_uninstallMode = uninstallMode;
-			_previewMode = previewMode;
 			_appVersion = ReadAppVersion();
 			_payload = TryReadPayloadMeta();
+			if (!uninstallMode && !previewMode && string.IsNullOrEmpty(snapshotDir) && _payload == null && ShouldAutoLaunchUninstall()) {
+				uninstallMode = true;
+			}
+			_uninstallMode = uninstallMode;
+			_previewMode = previewMode;
 
 			Title = uninstallMode ? "Uninstall Meri Code" : "Install Meri Code";
 			Width = 760;
@@ -310,7 +328,7 @@ namespace MeriCodeSetup {
 			FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Tahoma");
 
 			TryLoadWindowIcon();
-			BuildShell();
+			BuildShell(!string.IsNullOrEmpty(snapshotDir));
 
 			if (!string.IsNullOrEmpty(snapshotDir)) {
 				return;
@@ -420,7 +438,7 @@ namespace MeriCodeSetup {
 			return System.IO.Path.Combine(programs, "Meri Code.lnk");
 		}
 
-		private void BuildShell() {
+		private void BuildShell(bool isSnapshot) {
 			_rootGrid = new Grid { Width = Width, Height = Height };
 
 			var outerGlow = new Border {
@@ -452,12 +470,12 @@ namespace MeriCodeSetup {
 				IsHitTestVisible = false,
 				CornerRadius = new CornerRadius(17),
 				Background = new RadialGradientBrush {
-					Center = new Point(0.16, 0.08),
-					GradientOrigin = new Point(0.16, 0.08),
-					RadiusX = 0.65,
+					Center = new Point(0.16, 0.22),
+					GradientOrigin = new Point(0.16, 0.22),
+					RadiusX = 0.52,
 					RadiusY = 0.55,
 					GradientStops = new GradientStopCollection {
-						new GradientStop(Color.FromArgb(46, 139, 92, 246), 0.0),
+						new GradientStop(Color.FromArgb(32, 139, 92, 246), 0.0),
 						new GradientStop(Color.FromArgb(0, 139, 92, 246), 1.0)
 					}
 				}
@@ -465,17 +483,17 @@ namespace MeriCodeSetup {
 			Grid.SetRowSpan(ambient, 2);
 			innerLayout.Children.Add(ambient);
 
-			// Custom draggable header bar
+			// Custom draggable header bar (clean minimal chrome, no duplicate mascot)
 			var header = BuildHeaderBar();
 			Grid.SetRow(header, 0);
 			innerLayout.Children.Add(header);
 
 			// Main page host
-			_pageHost = new Grid { Margin = new Thickness(28, 6, 28, 24) };
+			_pageHost = new Grid { Margin = new Thickness(0) };
 			Grid.SetRow(_pageHost, 1);
 			innerLayout.Children.Add(_pageHost);
 
-			_welcomePage = BuildWelcomePage();
+			_welcomePage = BuildWelcomePage(isSnapshot);
 			_progressPage = BuildProgressPage();
 			_donePage = BuildDonePage();
 			_uninstallPage = BuildUninstallPage();
@@ -505,43 +523,31 @@ namespace MeriCodeSetup {
 			var left = new StackPanel {
 				Orientation = Orientation.Horizontal,
 				VerticalAlignment = VerticalAlignment.Center,
-				Margin = new Thickness(22, 0, 0, 0)
+				Margin = new Thickness(24, 4, 0, 0)
 			};
-
-			var miniMascot = CreateMeriMascot(26, false);
-			miniMascot.Margin = new Thickness(0, 0, 10, 0);
-			left.Children.Add(miniMascot);
 
 			left.Children.Add(new TextBlock {
 				Text = "Meri Code",
-				Foreground = BrushFrom("#F5F3FF"),
-				FontSize = 14,
+				Foreground = BrushFrom("#C7BFE3"),
+				FontSize = 12.5,
 				FontWeight = FontWeights.SemiBold,
 				VerticalAlignment = VerticalAlignment.Center
 			});
 
-			var pill = new Border {
-				Margin = new Thickness(9, 1, 0, 0),
-				Padding = new Thickness(8, 2, 8, 2),
-				CornerRadius = new CornerRadius(8),
-				Background = BrushFrom("#221B3D"),
-				BorderBrush = BrushFrom("#382C63"),
-				BorderThickness = new Thickness(1),
-				VerticalAlignment = VerticalAlignment.Center,
-				Child = new TextBlock {
-					Text = string.Format("v{0}  •  x64", _appVersion),
-					Foreground = BrushFrom("#C4B5FD"),
-					FontSize = 11,
-					FontWeight = FontWeights.Medium
-				}
-			};
-			left.Children.Add(pill);
+			left.Children.Add(new TextBlock {
+				Text = _uninstallMode
+					? string.Format("  •  Uninstall  •  v{0}", _appVersion)
+					: string.Format("  •  Setup  •  v{0} (x64)", _appVersion),
+				Foreground = BrushFrom("#6F6693"),
+				FontSize = 11.5,
+				VerticalAlignment = VerticalAlignment.Center
+			});
 
 			var right = new StackPanel {
 				Orientation = Orientation.Horizontal,
 				HorizontalAlignment = HorizontalAlignment.Right,
 				VerticalAlignment = VerticalAlignment.Center,
-				Margin = new Thickness(0, 0, 14, 0)
+				Margin = new Thickness(0, 4, 14, 0)
 			};
 
 			var minBtn = CreateChromeButton("─");
@@ -557,101 +563,147 @@ namespace MeriCodeSetup {
 			return bar;
 		}
 
-		private Grid BuildWelcomePage() {
+		private Grid BuildWelcomePage(bool isSnapshot) {
 			var grid = new Grid { Visibility = Visibility.Collapsed };
-			grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Hero
-			grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Path
-			grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Options
-			grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Spacer
-			grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Footer
+			grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
+			grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-			// Hero card
-			var hero = new Border {
+			// Left showcase card (single crisp brand anchor)
+			var brandCard = new Border {
+				Margin = new Thickness(22, 6, 0, 22),
 				CornerRadius = new CornerRadius(14),
-				Padding = new Thickness(20, 16, 20, 16),
-				Margin = new Thickness(0, 0, 0, 14),
 				BorderThickness = new Thickness(1),
-				BorderBrush = BrushFrom("#362A61"),
+				BorderBrush = BrushFrom("#241D40"),
 				Background = new LinearGradientBrush(
-					ColorFrom("#1C1634"),
-					ColorFrom("#151126"),
-					new Point(0, 0), new Point(1, 1))
+					ColorFrom("#141026"),
+					ColorFrom("#0F0C1C"),
+					new Point(0.5, 0), new Point(0.5, 1))
 			};
-			var heroRow = new Grid();
-			heroRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-			heroRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-			var heroLogo = CreateMeriMascot(68, false);
-			heroLogo.Margin = new Thickness(0, 0, 18, 0);
-			Grid.SetColumn(heroLogo, 0);
-			heroRow.Children.Add(heroLogo);
+			var brandDock = new DockPanel { LastChildFill = true };
 
-			var heroText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-			heroText.Children.Add(new TextBlock {
-				Text = "Install Meri Code",
+			var noticeLink = new Button {
+				Content = "MIT Open-Source Notices",
+				Height = 28,
+				Margin = new Thickness(16, 0, 16, 14),
+				Padding = new Thickness(10, 2, 10, 2),
+				Cursor = Cursors.Hand,
+				Background = Brushes.Transparent,
+				BorderThickness = new Thickness(0),
+				Foreground = BrushFrom("#7A719E"),
+				FontSize = 11,
+				HorizontalAlignment = HorizontalAlignment.Center
+			};
+			noticeLink.Template = BuildRoundedButtonTemplate(new CornerRadius(7), Brushes.Transparent, BrushFrom("#1F1938"));
+			noticeLink.Click += delegate { _noticesOverlay.Visibility = Visibility.Visible; };
+			DockPanel.SetDock(noticeLink, Dock.Bottom);
+			brandDock.Children.Add(noticeLink);
+
+			var brandStack = new StackPanel {
+				VerticalAlignment = VerticalAlignment.Center,
+				HorizontalAlignment = HorizontalAlignment.Center,
+				Margin = new Thickness(18, 18, 18, 8)
+			};
+
+			var heroIcon = CreateMeriAppIcon(86, false, true);
+			heroIcon.HorizontalAlignment = HorizontalAlignment.Center;
+			heroIcon.Margin = new Thickness(0, 0, 0, 16);
+			brandStack.Children.Add(heroIcon);
+
+			brandStack.Children.Add(new TextBlock {
+				Text = "Meri Code",
 				Foreground = BrushFrom("#FFFFFF"),
-				FontSize = 22,
+				FontSize = 21,
+				FontWeight = FontWeights.Bold,
+				HorizontalAlignment = HorizontalAlignment.Center
+			});
+
+			brandStack.Children.Add(new TextBlock {
+				Text = "Agent-first code editor\nwith Meri AI Team",
+				Foreground = BrushFrom("#9A91BA"),
+				FontSize = 12,
+				LineHeight = 18,
+				TextAlignment = TextAlignment.Center,
+				Margin = new Thickness(0, 5, 0, 14)
+			});
+
+			var chip = new Border {
+				HorizontalAlignment = HorizontalAlignment.Center,
+				CornerRadius = new CornerRadius(11),
+				Padding = new Thickness(12, 4, 12, 4),
+				Background = BrushFrom("#1D1736"),
+				BorderBrush = BrushFrom("#2F2656"),
+				BorderThickness = new Thickness(1),
+				Child = new TextBlock {
+					Text = "Zero Account Lock-In",
+					Foreground = BrushFrom("#C4B5FD"),
+					FontSize = 10.5,
+					FontWeight = FontWeights.SemiBold
+				}
+			};
+			brandStack.Children.Add(chip);
+
+			brandDock.Children.Add(brandStack);
+			brandCard.Child = brandDock;
+			Grid.SetColumn(brandCard, 0);
+			grid.Children.Add(brandCard);
+
+			// Right open configuration pane (clean editorial layout without nested clutter boxes)
+			var rightPane = new Grid { Margin = new Thickness(26, 8, 26, 22) };
+			rightPane.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Title
+			rightPane.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Path
+			rightPane.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Divider
+			rightPane.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Toggles
+			rightPane.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Spacer
+			rightPane.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Actions
+
+			var titleStack = new StackPanel { Margin = new Thickness(0, 2, 0, 20) };
+			titleStack.Children.Add(new TextBlock {
+				Text = "Install to your PC",
+				Foreground = BrushFrom("#F8F6FF"),
+				FontSize = 20,
 				FontWeight = FontWeights.Bold
 			});
-			heroText.Children.Add(new TextBlock {
-				Text = "Agent-first code editor with Meri AI Team, local models, and OpenAI / Claude / Gemini APIs.",
-				Foreground = BrushFrom("#B7AFD4"),
-				FontSize = 12.5,
-				TextWrapping = TextWrapping.Wrap,
-				Margin = new Thickness(0, 4, 0, 10)
-			});
-
-			var badges = new StackPanel { Orientation = Orientation.Horizontal };
-			badges.Children.Add(CreateFeatureBadge("Zero Account Lock-In", "#251E43", "#C4B5FD"));
-			badges.Children.Add(CreateFeatureBadge("Meri Agent Team Built-In", "#192A2E", "#67E8F9"));
-			badges.Children.Add(CreateFeatureBadge("Windows x64", "#232136", "#A5B4FC"));
-			heroText.Children.Add(badges);
-
-			Grid.SetColumn(heroText, 1);
-			heroRow.Children.Add(heroText);
-			hero.Child = heroRow;
-			Grid.SetRow(hero, 0);
-			grid.Children.Add(hero);
-
-			// Destination card
-			var dirCard = CreateSurfaceCard(new Thickness(16, 12, 16, 12), new Thickness(0, 0, 0, 12));
-			var dirStack = new StackPanel();
-			var dirTop = new DockPanel { Margin = new Thickness(0, 0, 0, 7) };
-			dirTop.Children.Add(new TextBlock {
-				Text = "Destination folder",
-				Foreground = BrushFrom("#E2DCF8"),
-				FontSize = 12.5,
-				FontWeight = FontWeights.SemiBold
-			});
 			_spaceHintText = new TextBlock {
-				Text = "Lightweight per-user install (no admin required)",
-				Foreground = BrushFrom("#8F88AC"),
-				FontSize = 11.5,
-				HorizontalAlignment = HorizontalAlignment.Right
+				Text = "Clean per-user installation — no Microsoft login required",
+				Foreground = BrushFrom("#8C84AC"),
+				FontSize = 12,
+				TextWrapping = TextWrapping.Wrap,
+				Margin = new Thickness(0, 4, 0, 0)
 			};
-			DockPanel.SetDock(_spaceHintText, Dock.Right);
-			dirTop.Children.Add(_spaceHintText);
-			dirStack.Children.Add(dirTop);
+			titleStack.Children.Add(_spaceHintText);
+			Grid.SetRow(titleStack, 0);
+			rightPane.Children.Add(titleStack);
+
+			var dirStack = new StackPanel();
+			dirStack.Children.Add(new TextBlock {
+				Text = "Destination folder",
+				Foreground = BrushFrom("#D8D0F2"),
+				FontSize = 12,
+				FontWeight = FontWeights.SemiBold,
+				Margin = new Thickness(0, 0, 0, 7)
+			});
 
 			var dirInputRow = new Grid();
 			dirInputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-			dirInputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+			dirInputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
 			dirInputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
 			_dirTextBox = new TextBox {
 				Text = GetDefaultInstallDir(),
-				Background = BrushFrom("#100D1D"),
+				Height = 38,
+				Background = BrushFrom("#141024"),
 				Foreground = BrushFrom("#F4F1FF"),
 				CaretBrush = BrushFrom("#C084FC"),
-				BorderBrush = BrushFrom("#322955"),
+				BorderBrush = BrushFrom("#2E2552"),
 				BorderThickness = new Thickness(1),
-				Padding = new Thickness(10, 7, 10, 7),
-				FontSize = 12.5,
+				Padding = new Thickness(11, 0, 11, 0),
+				FontSize = 12,
 				VerticalContentAlignment = VerticalAlignment.Center
 			};
 			var tbTpl = new ControlTemplate(typeof(TextBox));
 			var tbBorder = new FrameworkElementFactory(typeof(Border));
-			tbBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+			tbBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(9));
 			tbBorder.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
 			tbBorder.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
 			tbBorder.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
@@ -664,7 +716,7 @@ namespace MeriCodeSetup {
 			Grid.SetColumn(_dirTextBox, 0);
 			dirInputRow.Children.Add(_dirTextBox);
 
-			var browseBtn = CreateSecondaryButton("Browse...", 92, 34);
+			var browseBtn = CreateSecondaryButton("Change", 84, 38);
 			browseBtn.Click += delegate {
 				var dlg = new System.Windows.Forms.FolderBrowserDialog();
 				dlg.Description = "Choose a folder to install Meri Code";
@@ -680,84 +732,80 @@ namespace MeriCodeSetup {
 			Grid.SetColumn(browseBtn, 2);
 			dirInputRow.Children.Add(browseBtn);
 			dirStack.Children.Add(dirInputRow);
-			dirCard.Child = dirStack;
-			Grid.SetRow(dirCard, 1);
-			grid.Children.Add(dirCard);
+			Grid.SetRow(dirStack, 1);
+			rightPane.Children.Add(dirStack);
 
-			// Options card
-			var optsCard = CreateSurfaceCard(new Thickness(16, 12, 16, 12), new Thickness(0, 0, 0, 8));
+			var divider = new Border {
+				Height = 1,
+				Background = BrushFrom("#1F1938"),
+				Margin = new Thickness(0, 22, 0, 18)
+			};
+			Grid.SetRow(divider, 2);
+			rightPane.Children.Add(divider);
+
 			var optsStack = new StackPanel();
-			_desktopCheck = CreateStyledCheckBox("Create Desktop shortcut", true);
-			_desktopCheck.Margin = new Thickness(0, 0, 0, 9);
-			_pathCheck = CreateStyledCheckBox("Add 'meri-code' command to Windows PATH (open folders from terminal)", true);
-			_pathCheck.Margin = new Thickness(0, 0, 0, 9);
-			_launchCheck = CreateStyledCheckBox("Launch Meri Code automatically when installation completes", true);
+			optsStack.Children.Add(new TextBlock {
+				Text = "SETUP OPTIONS",
+				Foreground = BrushFrom("#766D99"),
+				FontSize = 10.5,
+				FontWeight = FontWeights.SemiBold,
+				Margin = new Thickness(0, 0, 0, 12)
+			});
+
+			_desktopCheck = CreateToggleSwitch("Create Desktop shortcut", true);
+			_desktopCheck.Margin = new Thickness(0, 0, 0, 13);
+			_pathCheck = CreateToggleSwitch("Add 'meri-code' command to Windows PATH", true);
+			_pathCheck.Margin = new Thickness(0, 0, 0, 13);
+			_launchCheck = CreateToggleSwitch("Launch Meri Code after setup finishes", true);
 			optsStack.Children.Add(_desktopCheck);
 			optsStack.Children.Add(_pathCheck);
 			optsStack.Children.Add(_launchCheck);
-			optsCard.Child = optsStack;
-			Grid.SetRow(optsCard, 2);
-			grid.Children.Add(optsCard);
+			Grid.SetRow(optsStack, 3);
+			rightPane.Children.Add(optsStack);
 
-			// Footer bar
-			var footer = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 8, 0, 0) };
-			var noticeLink = new Button {
-				Content = "MIT Open-Source Notices",
-				Height = 28,
-				Padding = new Thickness(6, 2, 6, 2),
-				Cursor = Cursors.Hand,
-				Background = Brushes.Transparent,
-				BorderThickness = new Thickness(0),
-				Foreground = BrushFrom("#9E93C4"),
-				FontSize = 11.5,
-				VerticalAlignment = VerticalAlignment.Center
+			var actionsRow = new StackPanel {
+				Orientation = Orientation.Horizontal,
+				HorizontalAlignment = HorizontalAlignment.Right,
+				Margin = new Thickness(0, 12, 0, 0)
 			};
-			noticeLink.Template = BuildRoundedButtonTemplate(new CornerRadius(6), Brushes.Transparent, BrushFrom("#1F1936"));
-			noticeLink.Click += delegate { _noticesOverlay.Visibility = Visibility.Visible; };
-			DockPanel.SetDock(noticeLink, Dock.Left);
-			footer.Children.Add(noticeLink);
-
-			var rightBtns = new StackPanel { Orientation = Orientation.Horizontal };
-			var cancelBtn = CreateSecondaryButton("Cancel", 96, 40);
+			var cancelBtn = CreateSecondaryButton("Cancel", 92, 39);
 			cancelBtn.Margin = new Thickness(0, 0, 10, 0);
 			cancelBtn.Click += delegate { TryCancelAndClose(); };
 
-			_installBtn = CreatePrimaryButton("Install Now", 156, 40);
+			_installBtn = CreatePrimaryButton("Install Meri Code", 162, 39);
 			_installBtn.Click += delegate { StartInstallFlow(); };
 
-			rightBtns.Children.Add(cancelBtn);
-			rightBtns.Children.Add(_installBtn);
-			DockPanel.SetDock(rightBtns, Dock.Right);
-			footer.Children.Add(rightBtns);
+			actionsRow.Children.Add(cancelBtn);
+			actionsRow.Children.Add(_installBtn);
+			Grid.SetRow(actionsRow, 5);
+			rightPane.Children.Add(actionsRow);
 
-			Grid.SetRow(footer, 4);
-			grid.Children.Add(footer);
+			Grid.SetColumn(rightPane, 1);
+			grid.Children.Add(rightPane);
+
+			if (_payload == null && !_previewMode && !isSnapshot) {
+				_spaceHintText.Text = "Installer package is incomplete. Please re-download MeriCodeSetup-x64.exe.";
+				_spaceHintText.Foreground = BrushFrom("#FCA5A5");
+				_installBtn.IsEnabled = false;
+			}
 
 			return grid;
 		}
 
 		private Grid BuildProgressPage() {
-			var grid = new Grid { Visibility = Visibility.Collapsed };
+			var grid = new Grid { Visibility = Visibility.Collapsed, Margin = new Thickness(32, 0, 32, 16) };
 			var center = new StackPanel {
 				VerticalAlignment = VerticalAlignment.Center,
 				HorizontalAlignment = HorizontalAlignment.Center,
-				Width = 540
+				Width = 480
 			};
 
-			var mascotWrap = new Grid { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 18) };
-			var halo = new Ellipse {
-				Width = 104, Height = 104,
-				Stroke = new LinearGradientBrush(ColorFrom("#A855F7"), ColorFrom("#6D28D9"), 45),
-				StrokeThickness = 2.5,
-				Fill = new SolidColorBrush(Color.FromArgb(26, 139, 92, 246))
-			};
-			var mascot = CreateMeriMascot(76, false);
-			mascotWrap.Children.Add(halo);
-			mascotWrap.Children.Add(mascot);
-			center.Children.Add(mascotWrap);
+			var mascot = CreateMeriAppIcon(84, false, true);
+			mascot.Margin = new Thickness(0, 0, 0, 20);
+			center.Children.Add(mascot);
 
 			_progressTitle = new TextBlock {
-				Text = "Installing Meri Code...",
+				Text = "Installing Meri Code",
 				Foreground = BrushFrom("#FFFFFF"),
 				FontSize = 22,
 				FontWeight = FontWeights.Bold,
@@ -767,8 +815,8 @@ namespace MeriCodeSetup {
 
 			_progressStatus = new TextBlock {
 				Text = "Preparing installation package...",
-				Foreground = BrushFrom("#B2AAD0"),
-				FontSize = 12.5,
+				Foreground = BrushFrom("#9C94BC"),
+				FontSize = 12,
 				TextTrimming = TextTrimming.CharacterEllipsis,
 				HorizontalAlignment = HorizontalAlignment.Center,
 				Margin = new Thickness(0, 6, 0, 22)
@@ -776,18 +824,18 @@ namespace MeriCodeSetup {
 			center.Children.Add(_progressStatus);
 
 			_progressTrack = new Border {
-				Height = 11,
-				Width = 540,
-				CornerRadius = new CornerRadius(6),
-				Background = BrushFrom("#221B3D"),
-				BorderBrush = BrushFrom("#352A60"),
+				Height = 8,
+				Width = 480,
+				CornerRadius = new CornerRadius(4),
+				Background = BrushFrom("#1A1530"),
+				BorderBrush = BrushFrom("#2F2654"),
 				BorderThickness = new Thickness(1),
 				ClipToBounds = true
 			};
 			_progressFill = new Border {
 				HorizontalAlignment = HorizontalAlignment.Left,
 				Width = 0,
-				CornerRadius = new CornerRadius(5),
+				CornerRadius = new CornerRadius(3),
 				Background = new LinearGradientBrush(
 					ColorFrom("#7C3AED"),
 					ColorFrom("#C084FC"),
@@ -796,15 +844,15 @@ namespace MeriCodeSetup {
 			_progressTrack.Child = _progressFill;
 			center.Children.Add(_progressTrack);
 
-			var statsRow = new DockPanel { Margin = new Thickness(0, 10, 0, 0), Width = 540 };
+			var statsRow = new DockPanel { Margin = new Thickness(0, 10, 0, 0), Width = 480 };
 			_progressBytes = new TextBlock {
 				Text = "0 MB / 0 MB",
-				Foreground = BrushFrom("#938BB2"),
+				Foreground = BrushFrom("#8A82AC"),
 				FontSize = 12
 			};
 			_progressPercent = new TextBlock {
 				Text = "0%",
-				Foreground = BrushFrom("#D8B4FE"),
+				Foreground = BrushFrom("#DDD6FE"),
 				FontSize = 12.5,
 				FontWeight = FontWeights.SemiBold,
 				HorizontalAlignment = HorizontalAlignment.Right
@@ -820,30 +868,30 @@ namespace MeriCodeSetup {
 		}
 
 		private Grid BuildDonePage() {
-			var grid = new Grid { Visibility = Visibility.Collapsed };
+			var grid = new Grid { Visibility = Visibility.Collapsed, Margin = new Thickness(32, 0, 32, 16) };
 			var center = new StackPanel {
 				VerticalAlignment = VerticalAlignment.Center,
 				HorizontalAlignment = HorizontalAlignment.Center,
-				Width = 560
+				Width = 520
 			};
 
-			var mascot = CreateMeriMascot(80, true);
-			mascot.Margin = new Thickness(0, 0, 0, 16);
+			var mascot = CreateMeriAppIcon(84, true, true);
+			mascot.Margin = new Thickness(0, 0, 0, 18);
 			center.Children.Add(mascot);
 
 			_doneTitle = new TextBlock {
-				Text = "Meri Code is Ready!",
+				Text = "Meri Code is Ready",
 				Foreground = BrushFrom("#FFFFFF"),
-				FontSize = 24,
+				FontSize = 23,
 				FontWeight = FontWeights.Bold,
 				HorizontalAlignment = HorizontalAlignment.Center
 			};
 			center.Children.Add(_doneTitle);
 
 			_doneSubtitle = new TextBlock {
-				Text = "Everything is installed and configured cleanly with zero Microsoft login prompts.",
-				Foreground = BrushFrom("#B7AFD4"),
-				FontSize = 13,
+				Text = "Installed cleanly with zero Microsoft account prompts.",
+				Foreground = BrushFrom("#9C94BC"),
+				FontSize = 12.5,
 				HorizontalAlignment = HorizontalAlignment.Center,
 				Margin = new Thickness(0, 6, 0, 18)
 			};
@@ -860,11 +908,11 @@ namespace MeriCodeSetup {
 				Orientation = Orientation.Horizontal,
 				HorizontalAlignment = HorizontalAlignment.Center
 			};
-			var closeOnlyBtn = CreateSecondaryButton("Close", 104, 42);
+			var closeOnlyBtn = CreateSecondaryButton("Close", 104, 40);
 			closeOnlyBtn.Margin = new Thickness(0, 0, 12, 0);
 			closeOnlyBtn.Click += delegate { Close(); };
 
-			_donePrimaryBtn = CreatePrimaryButton("Launch Meri Code", 184, 42);
+			_donePrimaryBtn = CreatePrimaryButton("Launch Meri Code", 180, 40);
 			_donePrimaryBtn.Click += delegate {
 				LaunchInstalledApp();
 				Close();
@@ -878,30 +926,31 @@ namespace MeriCodeSetup {
 		}
 
 		private Grid BuildUninstallPage() {
-			var grid = new Grid { Visibility = Visibility.Collapsed };
+			var grid = new Grid { Visibility = Visibility.Collapsed, Margin = new Thickness(32, 0, 32, 16) };
 			var center = new StackPanel {
 				VerticalAlignment = VerticalAlignment.Center,
 				HorizontalAlignment = HorizontalAlignment.Center,
-				Width = 520
+				Width = 480
 			};
 
-			var mascot = CreateMeriMascot(72, false);
-			mascot.Margin = new Thickness(0, 0, 0, 16);
+			var mascot = CreateMeriAppIcon(82, false, true);
+			mascot.Margin = new Thickness(0, 0, 0, 18);
 			center.Children.Add(mascot);
 
 			_uninstallTitle = new TextBlock {
 				Text = "Uninstall Meri Code?",
 				Foreground = BrushFrom("#FFFFFF"),
-				FontSize = 23,
+				FontSize = 22.5,
 				FontWeight = FontWeights.Bold,
 				HorizontalAlignment = HorizontalAlignment.Center
 			};
 			center.Children.Add(_uninstallTitle);
 
 			_uninstallBody = new TextBlock {
-				Text = "This removes Meri Code application files, shortcuts, and CLI PATH registration. Your workspaces and personal configuration stay untouched.",
-				Foreground = BrushFrom("#B7AFD4"),
-				FontSize = 13,
+				Text = "Removes Meri Code application files, shortcuts, and CLI PATH registration. Your workspaces and personal configuration remain untouched.",
+				Foreground = BrushFrom("#9C94BC"),
+				FontSize = 12.5,
+				LineHeight = 19,
 				TextAlignment = TextAlignment.Center,
 				TextWrapping = TextWrapping.Wrap,
 				Margin = new Thickness(0, 8, 0, 26)
@@ -909,12 +958,11 @@ namespace MeriCodeSetup {
 			center.Children.Add(_uninstallBody);
 
 			var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-			_uninstallCancelBtn = CreateSecondaryButton("Cancel", 110, 42);
+			_uninstallCancelBtn = CreateSecondaryButton("Cancel", 108, 40);
 			_uninstallCancelBtn.Margin = new Thickness(0, 0, 12, 0);
 			_uninstallCancelBtn.Click += delegate { Close(); };
 
-			_uninstallActionBtn = CreatePrimaryButton("Uninstall", 156, 42);
-			_uninstallActionBtn.Background = new LinearGradientBrush(ColorFrom("#BE185D"), ColorFrom("#9D174D"), 0);
+			_uninstallActionBtn = CreateDangerButton("Uninstall", 152, 40);
 			_uninstallActionBtn.Click += delegate {
 				if (_uninstallDone) {
 					Close();
@@ -938,7 +986,7 @@ namespace MeriCodeSetup {
 				CornerRadius = new CornerRadius(17),
 				Background = new SolidColorBrush(Color.FromArgb(232, 10, 8, 18))
 			});
-			var card = CreateSurfaceCard(new Thickness(24), new Thickness(56));
+			var card = CreateSurfaceCard(new Thickness(24), new Thickness(72, 48, 72, 48));
 			card.VerticalAlignment = VerticalAlignment.Center;
 
 			var stack = new StackPanel();
@@ -954,17 +1002,17 @@ namespace MeriCodeSetup {
 				Height = 200,
 				TextWrapping = TextWrapping.Wrap,
 				VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-				Background = BrushFrom("#0E0B18"),
+				Background = BrushFrom("#0D0A17"),
 				Foreground = BrushFrom("#C7BFE3"),
-				BorderBrush = BrushFrom("#2F264F"),
+				BorderBrush = BrushFrom("#2C244A"),
 				BorderThickness = new Thickness(1),
-				Padding = new Thickness(10),
+				Padding = new Thickness(12),
 				FontSize = 11.5,
 				Text = "Meri Code is customized open-source software built on the Code-OSS architecture and distributed under the MIT License.\n\nComplete license and third-party notices (LICENSE.txt and ThirdPartyNotices.txt) are included directly inside the application installation folder."
 			};
 			stack.Children.Add(text);
 
-			var ok = CreatePrimaryButton("Back to Setup", 140, 36);
+			var ok = CreatePrimaryButton("Done", 116, 36);
 			ok.HorizontalAlignment = HorizontalAlignment.Right;
 			ok.Margin = new Thickness(0, 14, 0, 0);
 			ok.Click += delegate { overlay.Visibility = Visibility.Collapsed; };
@@ -1385,88 +1433,166 @@ namespace MeriCodeSetup {
 			return null;
 		}
 
-		private static Viewbox CreateMeriMascot(double size, bool celebrate) {
-			var canvas = new Canvas { Width = 120, Height = 120 };
+		private static void AddCloudCircles(GeometryGroup group, double cx, double cy, double coreR, int lobes, double puffR, double twist) {
+			group.Children.Add(new EllipseGeometry(new Point(cx, cy), coreR, coreR));
+			double ringR = coreR * 0.86;
+			for (int i = 0; i < lobes; i++) {
+				double a = ((double)i / lobes) * Math.PI * 2.0 + twist;
+				double px = Math.Round(cx + Math.Cos(a) * ringR, 2);
+				double py = Math.Round(cy + Math.Sin(a) * ringR, 2);
+				group.Children.Add(new EllipseGeometry(new Point(px, py), puffR, puffR));
+			}
+		}
 
-			var bodyBrush = new LinearGradientBrush {
-				StartPoint = new Point(0.88, 0.1),
-				EndPoint = new Point(0.12, 0.92),
-				GradientStops = new GradientStopCollection {
-					new GradientStop(ColorFrom("#C3A3FF"), 0.0),
-					new GradientStop(ColorFrom("#8B5FD6"), 0.5),
-					new GradientStop(ColorFrom("#4F2E94"), 1.0)
-				}
-			};
-			var body = new System.Windows.Shapes.Path {
-				Data = Geometry.Parse(CurlySvgPath),
-				Fill = bodyBrush
-			};
-			canvas.Children.Add(body);
+		private static FrameworkElement CreateMeriAppIcon(double size, bool showSuccessBadge, bool withGlow) {
+			var dg = new DrawingGroup();
+			using (var dc = dg.Open()) {
+				dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, 120, 120));
 
-			var ink = BrushFrom("#171B24");
-			var frame = BrushFrom("#222835");
-			var faceTransform = new TransformGroup();
-			faceTransform.Children.Add(new ScaleTransform(0.95, 0.95));
-			faceTransform.Children.Add(new TranslateTransform(60, 58.5));
+				var squircleGeo = new RectangleGeometry(new Rect(4, 4, 112, 112), 27, 27);
+				var bg = new LinearGradientBrush(
+					ColorFrom("#2B2B31"),
+					ColorFrom("#131317"),
+					new Point(0.15, 0), new Point(0.85, 1));
+				dc.DrawGeometry(bg, null, squircleGeo);
 
-			var face = new Canvas { RenderTransform = faceTransform };
-			if (celebrate) {
-				var leftArc = new System.Windows.Shapes.Path {
-					Data = Geometry.Parse("M -18.55 1.5 Q -13.75 -7.2 -8.95 1.5"),
-					Stroke = ink, StrokeThickness = 3.4, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
+				dc.PushClip(squircleGeo);
+
+				var shadowGeo = new GeometryGroup { FillRule = FillRule.Nonzero };
+				AddCloudCircles(shadowGeo, 39.6, 87.2, 61.1, 14, 16.2, -0.10);
+				dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(115, 0, 0, 0)), null, shadowGeo);
+
+				var rimGeo = new GeometryGroup { FillRule = FillRule.Nonzero };
+				AddCloudCircles(rimGeo, 39.3, 88.4, 61.1, 14, 16.2, -0.10);
+				var rimBrush = new LinearGradientBrush(
+					ColorFrom("#F6EFFF"),
+					ColorFrom("#B48DFC"),
+					new Point(0.15, 0.05), new Point(0.92, 0.88));
+				dc.DrawGeometry(rimBrush, null, rimGeo);
+
+				var bodyGeo = new GeometryGroup { FillRule = FillRule.Nonzero };
+				AddCloudCircles(bodyGeo, 39.0, 90.0, 60.5, 14, 16.0, -0.10);
+				var clayGrad = new LinearGradientBrush();
+				clayGrad.StartPoint = new Point(0.25, 0.08);
+				clayGrad.EndPoint = new Point(0.85, 0.94);
+				clayGrad.GradientStops.Add(new GradientStop(ColorFrom("#DFCAFF"), 0.0));
+				clayGrad.GradientStops.Add(new GradientStop(ColorFrom("#A070F2"), 0.36));
+				clayGrad.GradientStops.Add(new GradientStop(ColorFrom("#7140C8"), 0.72));
+				clayGrad.GradientStops.Add(new GradientStop(ColorFrom("#451E87"), 1.0));
+				dc.DrawGeometry(clayGrad, null, bodyGeo);
+
+				var cheekShade = new RadialGradientBrush {
+					Center = new Point(0.85, 0.85),
+					GradientOrigin = new Point(0.85, 0.85),
+					RadiusX = 0.65,
+					RadiusY = 0.65,
+					GradientStops = new GradientStopCollection {
+						new GradientStop(Color.FromArgb(65, 20, 6, 46), 0.0),
+						new GradientStop(Color.FromArgb(0, 20, 6, 46), 1.0)
+					}
 				};
-				var rightArc = new System.Windows.Shapes.Path {
-					Data = Geometry.Parse("M 8.95 1.5 Q 13.75 -7.2 18.55 1.5"),
-					Stroke = ink, StrokeThickness = 3.4, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
-				};
-				face.Children.Add(leftArc);
-				face.Children.Add(rightArc);
-			} else {
-				var eyeL = new Rectangle { Width = 7.2, Height = 13.6, RadiusX = 3.6, RadiusY = 3.6, Fill = ink };
-				Canvas.SetLeft(eyeL, -17.35);
-				Canvas.SetTop(eyeL, -6.8);
-				var eyeR = new Rectangle { Width = 7.2, Height = 13.6, RadiusX = 3.6, RadiusY = 3.6, Fill = ink };
-				Canvas.SetLeft(eyeR, 10.15);
-				Canvas.SetTop(eyeR, -6.8);
-				face.Children.Add(eyeL);
-				face.Children.Add(eyeR);
+				dc.DrawGeometry(cheekShade, null, bodyGeo);
 
-				var hlColor = new SolidColorBrush(Color.FromArgb(140, 255, 255, 255));
-				var hlL = new Ellipse { Width = 2.6, Height = 4.2, Fill = hlColor };
-				Canvas.SetLeft(hlL, -13.8);
-				Canvas.SetTop(hlL, -4.8);
-				var hlR = new Ellipse { Width = 2.6, Height = 4.2, Fill = hlColor };
-				Canvas.SetLeft(hlR, 13.7);
-				Canvas.SetTop(hlR, -4.8);
-				face.Children.Add(hlL);
-				face.Children.Add(hlR);
+				dc.PushTransform(new TranslateTransform(59, 66.5));
+				dc.PushTransform(new RotateTransform(-15));
+
+				var ink = BrushFrom("#151822");
+				var frameBrush = BrushFrom("#1D212E");
+				var lensGrad = new LinearGradientBrush(
+					Color.FromArgb(65, 255, 255, 255),
+					Color.FromArgb(20, 255, 255, 255),
+					new Point(0, 0), new Point(1, 1));
+
+				dc.DrawEllipse(lensGrad, null, new Point(-15.5, -1.5), 12.6, 12.6);
+				dc.DrawEllipse(lensGrad, null, new Point(15.5, -1.5), 12.6, 12.6);
+
+				dc.DrawRoundedRectangle(ink, null, new Rect(-19.8, -8.8, 8.6, 15.8), 4.3, 4.3);
+				dc.DrawRoundedRectangle(ink, null, new Rect(11.2, -8.8, 8.6, 15.8), 4.3, 4.3);
+
+				var shine = new SolidColorBrush(Color.FromArgb(140, 255, 255, 255));
+				dc.DrawEllipse(shine, null, new Point(-14.0, -4.4), 1.35, 2.3);
+				dc.DrawEllipse(shine, null, new Point(17.0, -4.4), 1.35, 2.3);
+
+				var smilePen = new Pen(ink, 3.6) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+				dc.DrawGeometry(null, smilePen, Geometry.Parse("M -7.5 14.2 Q 0 20.6 7.5 14.2"));
+
+				var glassPen = new Pen(frameBrush, 3.1);
+				dc.DrawEllipse(null, glassPen, new Point(-15.5, -1.5), 12.6, 12.6);
+				dc.DrawEllipse(null, glassPen, new Point(15.5, -1.5), 12.6, 12.6);
+
+				var innerGlassPen = new Pen(new SolidColorBrush(Color.FromArgb(75, 255, 255, 255)), 0.75);
+				dc.DrawEllipse(null, innerGlassPen, new Point(-15.5, -1.5), 10.9, 10.9);
+				dc.DrawEllipse(null, innerGlassPen, new Point(15.5, -1.5), 10.9, 10.9);
+
+				var bridgePen = new Pen(frameBrush, 3.0) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+				dc.DrawGeometry(null, bridgePen, Geometry.Parse("M -2.9 -2.2 Q 0 -5.6 2.9 -2.2"));
+
+				dc.Pop();
+				dc.Pop();
+				dc.Pop();
+
+				var borderPen = new Pen(new LinearGradientBrush(
+					Color.FromArgb(145, 255, 255, 255),
+					Color.FromArgb(70, 167, 139, 250),
+					new Point(0, 0), new Point(1, 1)), 1.4);
+				dc.DrawGeometry(null, borderPen, squircleGeo);
 			}
 
-			var smile = new System.Windows.Shapes.Path {
-				Data = Geometry.Parse(celebrate ? "M -7.5 13 Q 0 21 7.5 13" : "M -6.5 12.5 Q 0 18.2 6.5 12.5"),
-				Stroke = ink, StrokeThickness = 3.4,
-				StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
+			var wrapper = new Grid {
+				Width = size,
+				Height = size,
+				HorizontalAlignment = HorizontalAlignment.Center
 			};
-			face.Children.Add(smile);
 
-			var lensFill = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255));
-			var glassL = new Ellipse { Width = 22, Height = 22, Stroke = frame, StrokeThickness = 2.55, Fill = lensFill };
-			Canvas.SetLeft(glassL, -24.75);
-			Canvas.SetTop(glassL, -12.2);
-			var glassR = new Ellipse { Width = 22, Height = 22, Stroke = frame, StrokeThickness = 2.55, Fill = lensFill };
-			Canvas.SetLeft(glassR, 2.75);
-			Canvas.SetTop(glassR, -12.2);
-			var bridge = new System.Windows.Shapes.Path {
-				Data = Geometry.Parse("M -2.75 -1.8 Q 0 -4.8 2.75 -1.8"),
-				Stroke = frame, StrokeThickness = 2.5,
-				StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
+			if (withGlow) {
+				var shadowCard = new Border {
+					Width = size * 0.88,
+					Height = size * 0.88,
+					CornerRadius = new CornerRadius(size * 0.22),
+					Background = BrushFrom("#141022"),
+					Effect = new DropShadowEffect {
+						BlurRadius = 24,
+						ShadowDepth = 4,
+						Opacity = 0.55,
+						Color = ColorFrom("#6D28D9")
+					}
+				};
+				wrapper.Children.Add(shadowCard);
+			}
+
+			var img = new Image {
+				Source = new DrawingImage(dg),
+				Width = size,
+				Height = size,
+				Stretch = Stretch.Uniform
 			};
-			face.Children.Add(glassL);
-			face.Children.Add(glassR);
-			face.Children.Add(bridge);
-			canvas.Children.Add(face);
+			RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+			wrapper.Children.Add(img);
 
-			return new Viewbox { Width = size, Height = size, Child = canvas };
+			if (showSuccessBadge) {
+				var badge = new Border {
+					Width = 26,
+					Height = 26,
+					CornerRadius = new CornerRadius(13),
+					Background = BrushFrom("#10B981"),
+					BorderBrush = BrushFrom("#0D0B16"),
+					BorderThickness = new Thickness(2.5),
+					HorizontalAlignment = HorizontalAlignment.Right,
+					VerticalAlignment = VerticalAlignment.Bottom,
+					Margin = new Thickness(0, 0, -4, -4),
+					Child = new System.Windows.Shapes.Path {
+						Data = Geometry.Parse("M 6.2 10.8 L 9.2 13.8 L 15.2 7.5"),
+						Stroke = Brushes.White,
+						StrokeThickness = 2.2,
+						StrokeStartLineCap = PenLineCap.Round,
+						StrokeEndLineCap = PenLineCap.Round,
+						Stretch = Stretch.None
+					}
+				};
+				wrapper.Children.Add(badge);
+			}
+
+			return wrapper;
 		}
 
 		private static Border CreateSurfaceCard(Thickness padding, Thickness margin) {
@@ -1474,8 +1600,8 @@ namespace MeriCodeSetup {
 				CornerRadius = new CornerRadius(12),
 				Padding = padding,
 				Margin = margin,
-				Background = BrushFrom("#161228"),
-				BorderBrush = BrushFrom("#2A2248"),
+				Background = BrushFrom("#131022"),
+				BorderBrush = BrushFrom("#282046"),
 				BorderThickness = new Thickness(1)
 			};
 		}
@@ -1485,9 +1611,9 @@ namespace MeriCodeSetup {
 				Margin = new Thickness(0, 0, 8, 0),
 				Padding = new Thickness(10, 4, 10, 4),
 				MaxWidth = 520,
-				CornerRadius = new CornerRadius(7),
+				CornerRadius = new CornerRadius(11),
 				Background = BrushFrom(bgHex),
-				BorderBrush = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)),
+				BorderBrush = new SolidColorBrush(Color.FromArgb(45, 255, 255, 255)),
 				BorderThickness = new Thickness(0.8),
 				Child = new TextBlock {
 					Text = text,
@@ -1499,50 +1625,56 @@ namespace MeriCodeSetup {
 			};
 		}
 
-		private static CheckBox CreateStyledCheckBox(string label, bool isChecked) {
+		private static CheckBox CreateToggleSwitch(string label, bool isChecked) {
 			var box = new CheckBox {
 				Content = label,
 				IsChecked = isChecked,
-				Foreground = BrushFrom("#E2DCF8"),
+				Foreground = BrushFrom("#DED8F6"),
 				FontSize = 12.5,
-				Cursor = Cursors.Hand
+				Cursor = Cursors.Hand,
+				HorizontalAlignment = HorizontalAlignment.Stretch
 			};
 
 			var tpl = new ControlTemplate(typeof(CheckBox));
-			var root = new FrameworkElementFactory(typeof(StackPanel));
-			root.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+			var root = new FrameworkElementFactory(typeof(DockPanel));
+			root.SetValue(DockPanel.LastChildFillProperty, true);
+			root.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
 
-			var pill = new FrameworkElementFactory(typeof(Border));
-			pill.Name = "Box";
-			pill.SetValue(Border.WidthProperty, 18.0);
-			pill.SetValue(Border.HeightProperty, 18.0);
-			pill.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
-			pill.SetValue(Border.MarginProperty, new Thickness(0, 0, 10, 0));
-			pill.SetValue(Border.BorderThicknessProperty, new Thickness(1.2));
-			pill.SetValue(Border.BorderBrushProperty, BrushFrom("#483A7A"));
-			pill.SetValue(Border.BackgroundProperty, BrushFrom("#100D1D"));
+			var track = new FrameworkElementFactory(typeof(Border));
+			track.Name = "Track";
+			track.SetValue(DockPanel.DockProperty, Dock.Right);
+			track.SetValue(Border.WidthProperty, 38.0);
+			track.SetValue(Border.HeightProperty, 21.0);
+			track.SetValue(Border.CornerRadiusProperty, new CornerRadius(10.5));
+			track.SetValue(Border.MarginProperty, new Thickness(12, 0, 0, 0));
+			track.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+			track.SetValue(Border.BorderBrushProperty, BrushFrom("#3B3063"));
+			track.SetValue(Border.BackgroundProperty, BrushFrom("#18132B"));
+			track.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
 
-			var tick = new FrameworkElementFactory(typeof(System.Windows.Shapes.Path));
-			tick.Name = "Tick";
-			tick.SetValue(System.Windows.Shapes.Path.DataProperty, Geometry.Parse("M 4 9 L 7.2 12.2 L 13.5 5.2"));
-			tick.SetValue(System.Windows.Shapes.Path.StrokeProperty, Brushes.White);
-			tick.SetValue(System.Windows.Shapes.Path.StrokeThicknessProperty, 2.1);
-			tick.SetValue(System.Windows.Shapes.Path.StrokeStartLineCapProperty, PenLineCap.Round);
-			tick.SetValue(System.Windows.Shapes.Path.StrokeEndLineCapProperty, PenLineCap.Round);
-			tick.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
-			pill.AppendChild(tick);
+			var thumb = new FrameworkElementFactory(typeof(Border));
+			thumb.Name = "Thumb";
+			thumb.SetValue(Border.WidthProperty, 15.0);
+			thumb.SetValue(Border.HeightProperty, 15.0);
+			thumb.SetValue(Border.CornerRadiusProperty, new CornerRadius(7.5));
+			thumb.SetValue(Border.BackgroundProperty, BrushFrom("#C7BFE3"));
+			thumb.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Left);
+			thumb.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+			thumb.SetValue(FrameworkElement.MarginProperty, new Thickness(2.5, 0, 2.5, 0));
+			track.AppendChild(thumb);
 
 			var cp = new FrameworkElementFactory(typeof(ContentPresenter));
 			cp.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
 
-			root.AppendChild(pill);
+			root.AppendChild(track);
 			root.AppendChild(cp);
 			tpl.VisualTree = root;
 
 			var checkedTrig = new Trigger { Property = CheckBox.IsCheckedProperty, Value = true };
-			checkedTrig.Setters.Add(new Setter(Border.BackgroundProperty, BrushFrom("#7C3AED"), "Box"));
-			checkedTrig.Setters.Add(new Setter(Border.BorderBrushProperty, BrushFrom("#A78BFA"), "Box"));
-			checkedTrig.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "Tick"));
+			checkedTrig.Setters.Add(new Setter(Border.BackgroundProperty, BrushFrom("#7C3AED"), "Track"));
+			checkedTrig.Setters.Add(new Setter(Border.BorderBrushProperty, BrushFrom("#A78BFA"), "Track"));
+			checkedTrig.Setters.Add(new Setter(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Right, "Thumb"));
+			checkedTrig.Setters.Add(new Setter(Border.BackgroundProperty, Brushes.White, "Thumb"));
 			tpl.Triggers.Add(checkedTrig);
 
 			box.Template = tpl;
@@ -1552,53 +1684,61 @@ namespace MeriCodeSetup {
 		private static Button CreateChromeButton(string glyph) {
 			var btn = new Button {
 				Content = glyph,
-				Width = 30,
-				Height = 30,
+				Width = 28,
+				Height = 28,
 				Margin = new Thickness(4, 0, 0, 0),
 				Cursor = Cursors.Hand,
-				Foreground = BrushFrom("#BDB5DB"),
-				FontSize = 12,
+				Foreground = BrushFrom("#9D94C0"),
+				FontSize = 11.5,
 				Background = Brushes.Transparent,
 				BorderThickness = new Thickness(0)
 			};
-			btn.Template = BuildRoundedButtonTemplate(new CornerRadius(8), Brushes.Transparent, BrushFrom("#282145"));
+			btn.Template = BuildRoundedButtonTemplate(new CornerRadius(7), Brushes.Transparent, BrushFrom("#221B3D"));
 			return btn;
 		}
 
 		private static Button CreatePrimaryButton(string text, double width, double height) {
-			var bg = new LinearGradientBrush(ColorFrom("#8B5CF6"), ColorFrom("#6D28D9"), new Point(0, 0), new Point(1, 1));
-			var hover = new LinearGradientBrush(ColorFrom("#9F7AEA"), ColorFrom("#7C3AED"), new Point(0, 0), new Point(1, 1));
+			return CreateGradientButton(text, width, height, "#8B5CF6", "#6D28D9", "#9F7AEA", "#7C3AED");
+		}
+
+		private static Button CreateDangerButton(string text, double width, double height) {
+			return CreateGradientButton(text, width, height, "#E11D48", "#BE123C", "#F43F5E", "#E11D48");
+		}
+
+		private static Button CreateGradientButton(string text, double width, double height, string bgStart, string bgEnd, string hoverStart, string hoverEnd) {
+			var bg = new LinearGradientBrush(ColorFrom(bgStart), ColorFrom(bgEnd), new Point(0, 0), new Point(1, 1));
+			var hover = new LinearGradientBrush(ColorFrom(hoverStart), ColorFrom(hoverEnd), new Point(0, 0), new Point(1, 1));
 			var btn = new Button {
 				Content = text,
 				Width = width,
 				Height = height,
 				Cursor = Cursors.Hand,
 				Foreground = Brushes.White,
-				FontSize = 13.5,
+				FontSize = 13,
 				FontWeight = FontWeights.SemiBold,
 				Background = bg,
 				BorderThickness = new Thickness(0)
 			};
-			btn.Template = BuildRoundedButtonTemplate(new CornerRadius(10), bg, hover);
+			btn.Template = BuildRoundedButtonTemplate(new CornerRadius(9), bg, hover);
 			return btn;
 		}
 
 		private static Button CreateSecondaryButton(string text, double width, double height) {
-			var bg = BrushFrom("#221C3A");
-			var hover = BrushFrom("#2F274F");
+			var bg = BrushFrom("#1B1630");
+			var hover = BrushFrom("#261F42");
 			var btn = new Button {
 				Content = text,
 				Width = width,
 				Height = height,
 				Cursor = Cursors.Hand,
-				Foreground = BrushFrom("#DFDAFA"),
+				Foreground = BrushFrom("#DED8F6"),
 				FontSize = 12.5,
 				FontWeight = FontWeights.Medium,
 				Background = bg,
-				BorderBrush = BrushFrom("#3B3161"),
+				BorderBrush = BrushFrom("#302752"),
 				BorderThickness = new Thickness(1)
 			};
-			btn.Template = BuildRoundedButtonTemplate(new CornerRadius(10), bg, hover);
+			btn.Template = BuildRoundedButtonTemplate(new CornerRadius(9), bg, hover);
 			return btn;
 		}
 
