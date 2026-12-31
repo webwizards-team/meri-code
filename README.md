@@ -1,76 +1,180 @@
-# Visual Studio Code - Open Source ("Code - OSS")
-[![Feature Requests](https://img.shields.io/github/issues/microsoft/vscode/feature-request.svg)](https://github.com/microsoft/vscode/issues?q=is%3Aopen+is%3Aissue+label%3Afeature-request+sort%3Areactions-%2B1-desc)
-[![Bugs](https://img.shields.io/github/issues/microsoft/vscode/bug.svg)](https://github.com/microsoft/vscode/issues?utf8=✓&q=is%3Aissue+is%3Aopen+label%3Abug)
-
-## The Repository
-
-This repository ("`Code - OSS`") is where we (Microsoft) develop the [Visual Studio Code](https://code.visualstudio.com) product together with the community. Not only do we work on code and issues here, but we also publish our [roadmap](https://github.com/microsoft/vscode/wiki/Roadmap), [monthly iteration plans](https://github.com/microsoft/vscode/wiki/Iteration-Plans), and our [endgame plans](https://github.com/microsoft/vscode/wiki/Running-the-Endgame). This source code is available to everyone under the standard [MIT license](https://github.com/microsoft/vscode/blob/main/LICENSE.txt).
-
-## Visual Studio Code
-
 <p align="center">
-  <img alt="VS Code in action" src="https://github.com/user-attachments/assets/56af271c-949d-454c-a3ea-16188c063414">
+  <img src="src/vs/workbench/browser/media/code-icon.svg" alt="Meri Code logo" width="96" height="96">
 </p>
 
-[Visual Studio Code](https://code.visualstudio.com) is a distribution of the `Code - OSS` repository with Microsoft-specific customizations released under a traditional [Microsoft product license](https://code.visualstudio.com/License/).
+<h1 align="center">Meri Code</h1>
 
-[Visual Studio Code](https://code.visualstudio.com) combines the simplicity of a code editor with what developers need for their core edit-build-debug cycle. It provides comprehensive code editing, navigation, and understanding support along with lightweight debugging, a rich extensibility model, and lightweight integration with existing tools.
+<p align="center">
+  <strong>An agent-first, zero-lock-in AI code editor built on Open Source Code — featuring multi-agent workflows, hybrid RAG + LSP indexing, smart complexity routing, a Visual Design Canvas, and a dual-scope Prompt Library.</strong>
+</p>
 
-Visual Studio Code is updated monthly with new features and bug fixes. You can download it for Windows, macOS, and Linux on the [Visual Studio Code website](https://code.visualstudio.com/Download). To get the latest releases every day, install the [Insiders build](https://code.visualstudio.com/insiders).
+<p align="center">
+  <a href="https://github.com/webwizards-team/meri-code/releases/tag/windows-latest">
+    <img alt="Windows Release" src="https://img.shields.io/badge/Windows_x64-v1.149.0-6d28d9?logo=windows&logoColor=white">
+  </a>
+  <a href="https://github.com/webwizards-team/meri-code/actions/workflows/build-win32-exe.yml">
+    <img alt="Build Windows Executable" src="https://github.com/webwizards-team/meri-code/actions/workflows/build-win32-exe.yml/badge.svg">
+  </a>
+  <a href="LICENSE.txt">
+    <img alt="MIT License" src="https://img.shields.io/badge/License-MIT-blue.svg">
+  </a>
+  <a href="https://github.com/webwizards-team/meri-code/issues">
+    <img alt="GitHub Issues" src="https://img.shields.io/github/issues/webwizards-team/meri-code?color=7c3aed">
+  </a>
+</p>
 
-## Contributing
+<p align="center">
+  <a href="#why-meri-code">Why Meri Code</a> •
+  <a href="#key-capabilities">Capabilities</a> •
+  <a href="#visual-showcase">Showcase</a> •
+  <a href="#download--installation">Download</a> •
+  <a href="#run--build-from-source">Run from Source</a> •
+  <a href="#contributing">Contributing</a>
+</p>
 
-There are many ways in which you can participate in this project, for example:
+---
 
-* [Submit bugs and feature requests](https://github.com/microsoft/vscode/issues), and help us verify them as they are checked in
-* Review [source code changes](https://github.com/microsoft/vscode/pulls)
-* Review the [documentation](https://github.com/microsoft/vscode-docs) and make pull requests for anything from typos to new content.
+<p align="center">
+  <img src="test/graphite/screenshots/graphite-dark.png" alt="Meri Code Dark Workbench with Autonomous Agent Execution and Inline Diff Actions" width="100%">
+</p>
 
-If you are interested in fixing issues and contributing directly to the codebase, please see the document [How to Contribute](https://github.com/microsoft/vscode/wiki/How-to-Contribute), which covers the following:
+## Why Meri Code
 
-* [How to build and run from source](https://github.com/microsoft/vscode/wiki/How-to-Contribute)
-* [The development workflow, including debugging and running tests](https://github.com/microsoft/vscode/wiki/How-to-Contribute#debugging)
-* [Coding guidelines](https://github.com/microsoft/vscode/wiki/Coding-Guidelines)
-* [Submitting pull requests](https://github.com/microsoft/vscode/wiki/How-to-Contribute#pull-requests)
-* [Finding an issue to work on](https://github.com/microsoft/vscode/wiki/How-to-Contribute#where-to-contribute)
-* [Contributing to translations](https://aka.ms/vscodeloc)
+Meri Code is a custom AI-native IDE based on open-source `Code - OSS` (`v1.149.0`), designed around autonomous engineering workflows without vendor lock-in:
 
-## Feedback
+- **Zero Forced Account Sign-In:** Opens directly to your workspace with a clean first-launch welcome flow (`Welcome to Meri Code`) — no mandatory cloud login or Copilot subscription required.
+- **Bring Your Own Provider or Local Models:** Connect directly to OpenAI (Chat Completions & Responses API), Anthropic Claude, Google Gemini, Azure OpenAI, Ollama, OpenCode local catalogs, or any compatible gateway. API credentials are stored in secure IDE secret storage and never leaked into conversation history.
+- **Bilingual & RTL-Ready (`English` / `Persian`):** Full automatic directionality (`dir="auto"`) across the AI chat composer, saved prompt editor, markdown responses, and voice-to-prompt dictation.
+- **Curated Graphite Light & Dark UI:** Focused developer typography (`Meri Code Inter`), streamlined workspace navigation (`Files`, `Search`, `Changes`, `Tools`), and the signature purple **Meri** mascot across the app icon, custom Windows installer, and editor cursor presence.
 
-* Ask a question on [Stack Overflow](https://stackoverflow.com/questions/tagged/vscode)
-* [Request a new feature](CONTRIBUTING.md)
-* Upvote [popular feature requests](https://github.com/microsoft/vscode/issues?q=is%3Aopen+is%3Aissue+label%3Afeature-request+sort%3Areactions-%2B1-desc)
-* [File an issue](https://github.com/microsoft/vscode/issues)
-* Connect with the extension author community on [GitHub Discussions](https://github.com/microsoft/vscode-discussions/discussions) or [Slack](https://aka.ms/vscode-dev-community)
-* Follow [@code](https://x.com/code) and let us know what you think!
+---
 
-See our [wiki](https://github.com/microsoft/vscode/wiki/Feedback-Channels) for a description of each of these channels and information on some other available community-driven channels.
+## Key Capabilities
 
-## Related Projects
+### 1. Autonomous Meri Agent, Studio & Multi-Agent Team
+- **Meri & Built-In Squad:** Work directly with **Meri** (`lead`), or toggle opt-in **Agent Team** mode so Meri delegates scoped work across specialized sub-agents:
+  - **Scout** (`research`): Read-only workspace and LSP/symbol explorer.
+  - **Builder** (`build`): Scoped multi-file implementation engineer (`propose_edit`, `multi_edit`, `write_file`).
+  - **Verifier** (`verify`): Diagnostics, caller safety, and test verification reviewer.
+- **Dual-Model Planner & Worker:** Pair a stronger reasoning model for architectural planning with a faster worker model for edits to balance quality and token cost.
+- **Agent Studio:** Customize up to 24 agent profiles with custom instructions, per-agent model bindings, mascot shapes, eye styles, finishes, and color palettes.
+- **Safe Edit Controls & Worktree Isolation:** Review every proposed change inline or per hunk (`Accept` / `Reject` / `Compare` / `Undo`), track live `plan_tasks` checklists, respond to `ask_question` cards, or isolate Agent edits inside a temporary **Git Worktree**.
 
-Many of the core components and extensions to VS Code live in their own repositories on GitHub. For example, the [node debug adapter](https://github.com/microsoft/vscode-node-debug) and the [mono debug adapter](https://github.com/microsoft/vscode-mono-debug) repositories are separate from each other. For a complete list, please visit the [Related Projects](https://github.com/microsoft/vscode/wiki/Related-Projects) page on our [wiki](https://github.com/microsoft/vscode/wiki).
+### 2. Hybrid RAG + LSP Semantic Codebase Index (`@codebase`)
+- Combines structural & LSP symbol-span chunking with **BM25 lexical scoring**, dense vector cosine similarity embeddings (OpenAI, Ollama, Gemini, Azure), **Reciprocal Rank Fusion (RRF)**, and **Repo Map** import centrality — giving agents accurate multi-file context cleanly on-device.
 
-## Bundled Extensions
+### 3. Smart Complexity Routing (Multilingual)
+- Optional prompt complexity classifier (`Auto` / `Ask first` / `Off`) analyzes each request in any language (`light`, `standard`, or `heavy`) and selects or recommends the matching capability tier model automatically to reduce unnecessary token usage.
 
-VS Code includes a set of built-in extensions located in the [extensions](extensions) folder, including grammars and snippets for many languages. Extensions that provide rich language support (inline suggestions, Go to Definition) for a language have the suffix `language-features`. For example, the `json` extension provides coloring for `JSON` and the `json-language-features` extension provides rich language support for `JSON`.
+### 4. Visual Design Canvas (Code-Only Wireframes to Production UI)
+- Build responsive wireframes visually inside the editor (`Visual Design Canvas` / `/design`) using Desktop (`1280×800`), Tablet, and Mobile presets, container hierarchies (`Navbar`, `Sidebar`, `Section`, `Card`, `Modal`), UI controls, charts, data tables, smart snap guides, and per-element agent instructions.
+- Rather than sending lossy screenshots to the AI, Meri Code compiles your layout into clean **Elementor-style semantic HTML5 + responsive Flexbox/CSS Grid code** with live `</> Code` preview and attaches the structured blueprint directly to Meri for accurate implementation. Layouts save to `.meri/designs/*.json`.
 
-## Development Container
+### 5. Saved & Categorized Prompt Library
+- **Dual-Scope Storage:** Save personal prompts across all workspaces (`Profile`) alongside repo-shared team templates in `.meri/prompts.json` (`Project`).
+- **Two-Level Taxonomy (`Category › Subcategory`):** Browse with a collapsible two-level tree, instant keyword search, pinning, usage tracking, and dynamic editor context variables (`{{file}}`, `{{selection}}`, `{{workspace}}`).
+- **Fast Recall:** Access via the composer bookmark button, `+` menu (`Prompt Library…` / `Save Draft as Prompt…`), or slash commands (`/prompts`, `/saveprompt`, `/prompt:<slug>`).
 
-This repository includes a Visual Studio Code Dev Containers / GitHub Codespaces development container.
+### 6. Live Browser Preview, Element Inspector, MCP & Context Mentions
+- **Integrated Browser (`/preview`):** Preview local HTML apps or localhost servers side-by-side and click live DOM elements to attach structured CSS/DOM annotations to chat, or let the autonomous browser agent inspect desktop and mobile viewports.
+- **Rich `@` Mentions & Slash Commands:** `@current`, `@codebase`, `@docs` (SSRF-guarded HTTPS doc reader), `@debug` (active stack & variables), `@terminal`, `@git`, plus built-in **MCP Server Manager** (`/mcp`), `/team`, `/route`, `/compact`, `/voice`, and `/theme`.
 
-* For [Dev Containers](https://aka.ms/vscode-remote/download/containers), use the **Dev Containers: Clone Repository in Container Volume...** command, which creates a Docker volume for better disk I/O on macOS and Windows.
-  * If you already have VS Code and Docker installed, you can also click [here](https://vscode.dev/redirect?url=vscode://ms-vscode-remote.remote-containers/cloneInVolume?url=https://github.com/microsoft/vscode) to get started. This will cause VS Code to automatically install the Dev Containers extension if needed, clone the source code into a container volume, and spin up a dev container for use.
+---
 
-* For Codespaces, install the [GitHub Codespaces](https://marketplace.visualstudio.com/items?itemName=GitHub.codespaces) extension in VS Code, and use the **Codespaces: Create New Codespace** command.
+## Visual Showcase
 
-Docker / the Codespace should have at least **4 cores and 6 GB of RAM (8 GB recommended)** to run a full build. See the [development container README](.devcontainer/README.md) for more information.
+<table>
+  <tr>
+    <td width="50%">
+      <strong>First-Launch Welcome (Zero Lock-In)</strong><br>
+      <img src="test/graphite/screenshots/graphite-first-run-welcome.png" alt="Meri Code First-Run Welcome Screen">
+    </td>
+    <td width="50%">
+      <strong>Clean Light UI & Persian / Bilingual Chat</strong><br>
+      <img src="test/graphite/screenshots/graphite-light-welcome.png" alt="Meri Code Light Theme and AI Chat">
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <strong>Visual Design Canvas (Semantic HTML/CSS Output)</strong><br>
+      <img src="test/graphite/screenshots/graphite-design-canvas.png" alt="Meri Code Visual Design Canvas">
+    </td>
+    <td width="50%">
+      <strong>Saved & Categorized Prompt Library</strong><br>
+      <img src="test/graphite/screenshots/graphite-prompt-library.png" alt="Meri Code Prompt Library Modal">
+    </td>
+  </tr>
+</table>
 
-## Code of Conduct
+---
 
-This project has adopted the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/). For more information, see the [Code of Conduct FAQ](https://opensource.microsoft.com/codeofconduct/faq/) or contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additional questions or comments.
+## Download & Installation
 
-## License
+Pre-built Windows x64 distributions are published via [GitHub Releases (`windows-latest`)](https://github.com/webwizards-team/meri-code/releases/tag/windows-latest):
 
-Copyright (c) Microsoft Corporation. All rights reserved.
+- **`MeriCodeSetup-x64.exe`** — Custom modern Windows per-user installer featuring Desktop shortcut setup, optional `meri-code` PATH integration, win32 long-path support, and automatic uninstall detection.
+- **`MeriCode-win32-x64-portable.zip`** — Standalone portable build (`Meri Code.exe`) with native modules and CLI bootstrap packed cleanly.
 
-Licensed under the [MIT](LICENSE.txt) license.
+---
+
+## Run & Build from Source
+
+### Prerequisites
+- **Node.js** matching [`.nvmrc`](.nvmrc) (v24.x)
+- **pnpm** `12.16.0` (enforced by [`package.json`](package.json))
+- **For desktop Electron native builds:** Visual Studio C++ Build Tools & Windows SDK (or platform equivalent) + Python 3.11
+
+### Fast Browser Workbench UI Preview
+For working on the Meri Code workbench UI without native Electron rebuilds (see also [`RUN-UI.md`](RUN-UI.md)):
+
+```powershell
+corepack pnpm install --frozen-lockfile
+corepack pnpm --dir build/rspack exec rspack serve --config rspack.serve-out.config.mts
+```
+
+### Full Desktop Build (Electron)
+
+```powershell
+corepack enable pnpm
+pnpm install --frozen-lockfile
+pnpm run compile
+.\scripts\code.bat
+```
+
+### Packaging Windows Distributables (`.exe`)
+
+```powershell
+node build/graphite/package-windows.mjs artifacts/MeriCode-win32-x64 --release
+node build/graphite/package-installer.ts artifacts/MeriCode-win32-x64 artifacts/dist/MeriCodeSetup-x64.exe
+```
+
+### Validation & Tests
+
+```powershell
+# TypeScript check, ESLint & Stylelint
+pnpm run typecheck-client
+node build/oxlint.ts src/vs/workbench/contrib/aiChat
+node build/stylelint.ts src/vs/workbench/contrib/aiChat/browser/media/aiChat.css
+
+# Unit & Playwright end-to-end UI tests
+pnpm run test-node
+$env:GRAPHITE_BROWSER='msedge'; node test/graphite/smoke.mjs
+```
+
+---
+
+## Documentation & Repo Guide
+
+- [`RUN-UI.md`](RUN-UI.md) — Browser UI preview & local Electron launch guide (Persian)
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — Contribution guidelines, coding rules, and issue reporting
+- [`SECURITY.md`](SECURITY.md) — Responsible vulnerability disclosure policy
+- [`AGENTS.md`](AGENTS.md) — Guidelines for AI coding agents working inside this repository
+- [`.github/workflows/build-win32-exe.yml`](.github/workflows/build-win32-exe.yml) — Automated Windows installer & portable release CI pipeline
+
+---
+
+## License & Attribution
+
+Built by **webwizards-team** atop upstream [Visual Studio Code - Open Source (`Code - OSS`)](https://github.com/microsoft/vscode).
+
+Licensed under the [MIT License](LICENSE.txt).

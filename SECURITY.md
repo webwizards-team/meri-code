@@ -1,14 +1,13 @@
-<!-- BEGIN MICROSOFT SECURITY.MD V1.0.0 BLOCK -->
+## Security Policy
 
-## Security
-
-Microsoft takes the security of our software products and services seriously, which
-includes all source code repositories in our GitHub organizations.
+We take security in **Meri Code** (`webwizards-team/meri-code`) seriously — including local workspace file operations, AI provider API key storage, MCP tool integrations, and embedded browser previews.
 
 **Please do not report security vulnerabilities through public GitHub issues.**
 
-For security reporting information, locations, contact information, and policies,
-please review the latest guidance for Microsoft repositories at
-[https://aka.ms/SECURITY.md](https://aka.ms/SECURITY.md).
+Instead, please report suspected vulnerabilities privately using [GitHub Security Advisories](https://github.com/webwizards-team/meri-code/security/advisories/new) on this repository with:
 
-<!-- END MICROSOFT SECURITY.MD BLOCK -->
+- A clear description of the issue and affected component
+- Steps to reproduce or proof of concept
+- Any potential impact (e.g. credential exposure, SSRF, workspace path traversal, or RCE)
+
+We will review private reports promptly and coordinate remediation before public disclosure.
